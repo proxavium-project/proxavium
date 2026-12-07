@@ -1,0 +1,8 @@
+# Proxavium nginx logs (access and error logs of all hosts)
+filenames:
+  - /var/log/proxavium/access.log
+  - /var/log/proxavium/error.log
+  - /var/log/proxavium/host-*.access.log
+  - /var/log/proxavium/host-*.error.log
+labels:
+  type: nginx

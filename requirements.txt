@@ -1,0 +1,23 @@
+fastapi>=0.115,<1
+uvicorn[standard]>=0.30,<1
+sqlalchemy>=2.0,<3
+psycopg[binary]>=3.2,<4
+jinja2>=3.1,<4
+bcrypt>=4.2,<6
+cryptography>=43
+python-multipart>=0.0.9
+httpx>=0.27,<1
+pyotp>=2.9,<3
+segno>=1.6,<2
+dnspython[doh]>=2.6,<3
+# Let's Encrypt + DNS-Plugins (DNS-01-Challenge)
+certbot>=3,<6
+certbot-dns-cloudflare
+certbot-dns-digitalocean
+certbot-dns-ovh
+certbot-dns-rfc2136
+certbot-dns-ionos>=2024.11
+certbot-dns-hetzner>=4
+certbot-dns-inwx>=3
+certbot-dns-netcup>=2
+certbot-dns-desec>=1.3

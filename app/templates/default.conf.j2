@@ -1,0 +1,40 @@
+# Default server for unknown hostnames + ACME challenges
+server {
+    listen {{ http_port }} default_server;
+{% if ipv6 %}
+    listen [::]:{{ http_port }} default_server;
+{% endif %}
+    server_name _;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ acme_webroot }};
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    location / {
+{% if default_action == "444" %}
+        return 444;
+{% elif default_action == "redirect" %}
+        return 302 {{ default_redirect }};
+{% else %}
+        return 404;
+{% endif %}
+    }
+}
+
+server {
+    listen {{ https_port }} ssl{% if http2_mode == "listen" %} http2{% endif %} default_server;
+{% if ipv6 %}
+    listen [::]:{{ https_port }} ssl{% if http2_mode == "listen" %} http2{% endif %} default_server;
+{% endif %}
+{% if http3 %}
+    # HTTP/3: the only QUIC listener with reuseport (allowed only once per port)
+    listen {{ https_port }} quic reuseport default_server;
+{% if ipv6 %}
+    listen [::]:{{ https_port }} quic reuseport default_server;
+{% endif %}
+{% endif %}
+    server_name _;
+    ssl_reject_handshake on;
+}

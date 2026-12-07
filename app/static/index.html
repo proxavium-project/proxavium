@@ -1,0 +1,1476 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Proxavium</title>
+<link rel="icon" type="image/svg+xml" href="/static/img/logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/static/img/favicon-32.png">
+<link rel="apple-touch-icon" href="/static/img/apple-touch-icon.png">
+<meta name="theme-color" content="#0f766e">
+<script src="/static/theme.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+<script defer src="/static/app.js"></script>
+<script defer src="/static/vendor/alpine.min.js"></script>
+</head>
+<body x-data="app" x-cloak>
+
+<!-- ============================================================ sign-in / setup -->
+<template x-if="screen === 'setup' || screen === 'login'">
+  <main class="auth">
+    <form class="auth-card" @submit.prevent="screen === 'setup' ? doSetup() : doLogin()">
+      <div class="brand big"><img class="logo" src="/static/img/logo.svg" alt=""><span>Prox<span class="brand-accent">avium</span></span></div>
+      <p class="muted" x-show="screen === 'setup'">Willkommen! Lege den ersten Administrator an.</p>
+      <template x-if="!totpStep">
+        <div>
+          <label>Benutzername<input x-model="auth.username" autocomplete="username" required autofocus></label>
+          <label>Passwort<input type="password" x-model="auth.password" :autocomplete="screen === 'setup' ? 'new-password' : 'current-password'" required></label>
+        </div>
+      </template>
+      <template x-if="totpStep">
+        <div>
+          <p class="muted">Gib den 6-stelligen Code aus deiner Authenticator-App ein – oder einen Wiederherstellungscode.</p>
+          <label>Code<input x-model="auth.totp" autocomplete="one-time-code" inputmode="text" maxlength="20" placeholder="123456" class="code-input" required></label>
+        </div>
+      </template>
+      <label x-show="screen === 'setup'">Passwort wiederholen<input type="password" x-model="auth.password2" autocomplete="new-password" :required="screen === 'setup'"></label>
+      <p class="hint" x-show="screen === 'setup'">Mindestens 10 Zeichen.</p>
+      <div class="alert error" x-show="authError" x-text="authError"></div>
+      <button class="btn primary wide" x-text="screen === 'setup' ? 'Einrichten' : (totpStep ? 'Bestätigen' : 'Anmelden')"></button>
+      <button type="button" class="btn ghost wide" x-show="totpStep" @click="cancelTotp()" style="margin-top:8px">Zurück</button>
+    </form>
+  </main>
+</template>
+
+<!-- ============================================================ main view -->
+<template x-if="screen === 'main'">
+<div class="shell">
+  <aside class="side">
+    <div class="brand"><img class="logo" src="/static/img/logo.svg" alt=""><span>Prox<span class="brand-accent">avium</span></span></div>
+    <button type="button" class="theme-switch" :class="theme === 'dark' && 'is-dark'" @click="toggleTheme()" :title="theme === 'dark' ? 'Helles Design' : 'Dunkles Design'" :aria-label="theme === 'dark' ? 'Helles Design' : 'Dunkles Design'">
+      <span class="knob">
+        <svg class="sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/></g></svg>
+        <svg class="moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z" fill="currentColor"/></svg>
+      </span>
+    </button>
+    <nav>
+      <a href="#dashboard" :class="view === 'dashboard' && 'active'">Übersicht</a>
+      <a href="#hosts" :class="view === 'hosts' && 'active'">Proxy-Hosts</a>
+      <a href="#streams" :class="view === 'streams' && 'active'">TCP/UDP-Streams</a>
+      <a href="#certs" :class="view === 'certs' && 'active'">Zertifikate</a>
+      <a href="#checks" :class="view === 'checks' && 'active'">DNS &amp; TLS</a>
+      <a href="#acls" :class="view === 'acls' && 'active'">Zugriffslisten</a>
+      <a href="#crowdsec" :class="view === 'crowdsec' && 'active'">CrowdSec</a>
+      <a href="#audit" :class="view === 'audit' && 'active'">Protokoll &amp; Logs</a>
+      <a href="#settings" :class="view === 'settings' && 'active'">Einstellungen</a>
+    </nav>
+    <div class="side-foot">
+      <span class="muted" x-text="user"></span>
+      <button class="btn ghost small" @click="logout()">Abmelden</button>
+    </div>
+    <div class="side-tools">
+      <button type="button" class="flag" :class="lang === 'de' && 'active'" @click="setLang('de')" title="Deutsch" aria-label="Deutsch">
+        <svg viewBox="0 0 30 20" aria-hidden="true"><rect width="30" height="20" fill="#000"/><rect y="6.67" width="30" height="6.67" fill="#dd0000"/><rect y="13.33" width="30" height="6.67" fill="#ffce00"/></svg>
+      </button>
+      <button type="button" class="flag" :class="lang === 'en' && 'active'" @click="setLang('en')" title="English" aria-label="English">
+        <svg viewBox="0 0 60 30" aria-hidden="true"><clipPath id="uk"><rect width="60" height="30"/></clipPath><g clip-path="url(#uk)"><rect width="60" height="30" fill="#012169"/><path d="M0 0L60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0L60 30M60 0L0 30" stroke="#C8102E" stroke-width="2"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>
+      </button>
+    </div>
+  </aside>
+
+  <main class="content">
+
+    <!-- ------------------------------------------------ overview -->
+    <section x-show="view === 'dashboard'">
+      <header class="page-head"><h1>Übersicht</h1></header>
+      <template x-if="status">
+        <div>
+          <div class="cards">
+            <div class="card stat">
+              <div class="label">nginx</div>
+              <div class="value"><span class="dot" :class="status.nginx.running ? 'ok' : 'bad'"></span><span x-text="status.nginx.running ? 'Läuft' : 'Gestoppt'"></span></div>
+              <div class="sub" x-text="'Version ' + status.nginx.version"></div>
+            </div>
+            <a class="card stat link" href="#hosts">
+              <div class="label">Proxy-Hosts</div>
+              <div class="value" x-text="status.counts.hosts"></div>
+              <div class="sub" x-text="status.counts.hosts_enabled + ' aktiv'"></div>
+            </a>
+            <a class="card stat link" href="#streams">
+              <div class="label">Streams</div>
+              <div class="value" x-text="status.counts.streams"></div>
+              <div class="sub">TCP/UDP</div>
+            </a>
+            <div class="card stat">
+              <div class="label">Health-Checks</div>
+              <div class="value"><span class="dot" :class="status.health.down ? 'bad' : 'ok'"></span><span x-text="status.health.down ? status.health.down + ' ausgefallen' : 'Alles erreichbar'"></span></div>
+              <div class="sub" x-text="status.health.checked + ' Server überwacht'"></div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2>Letzte Konfigurationsänderung</h2>
+            <div class="row gap">
+              <span class="badge" :class="status.last_apply.ok ? 'ok' : (status.last_apply.ok === false ? 'bad' : 'info')"
+                    x-text="status.last_apply.ok ? 'Erfolgreich' : (status.last_apply.ok === false ? 'Fehlgeschlagen' : '–')"></span>
+              <span class="muted" x-text="fmtDate(status.last_apply.at)"></span>
+            </div>
+            <pre class="code small" x-show="status.last_apply.ok === false" x-text="status.last_apply.message"></pre>
+          </div>
+
+          <div class="card alert-card" x-show="status.pending && status.pending.needed">
+            <h2>Änderung noch nicht aktiv</h2>
+            <p>Eine automatische Änderung konnte nginx noch nicht übernehmen. Proxavium versucht es selbstständig erneut
+              <span x-show="status.pending.next_try_in !== null" x-text="'(nächster Versuch in ' + status.pending.next_try_in + ' s, bisher ' + status.pending.attempts + ' Versuche)'"></span>.</p>
+            <ul class="plain small"><template x-for="r in (status.pending.reasons || [])"><li x-text="r"></li></template></ul>
+            <pre class="code small" x-text="status.pending.error"></pre>
+            <div class="actions"><button class="btn" @click="reapply()">Jetzt erneut versuchen</button></div>
+          </div>
+
+          <div class="card alert-card" x-show="status.check_problems && status.check_problems.length">
+            <h2>DNS- und TLS-Probleme</h2>
+            <ul class="plain"><template x-for="p in status.check_problems.slice(0, 8)" :key="p.kind + p.domain">
+              <li><span class="tag" x-text="kindName(p.kind)"></span> <a href="#checks" x-text="p.domain"></a> – <span x-text="p.message || statusBadge(p.status).text"></span></li></template></ul>
+            <p class="small muted" x-show="status.check_problems.length > 8"><a href="#checks" x-text="'+ ' + (status.check_problems.length - 8) + ' weitere – alle unter DNS & TLS'"></a></p>
+          </div>
+
+          <div class="card" x-show="status.cert_warnings.length">
+            <h2>Zertifikate, die Aufmerksamkeit brauchen</h2>
+            <ul class="plain">
+              <template x-for="w in status.cert_warnings" :key="w.id">
+                <li><a href="#certs" x-text="w.name"></a> –
+                  <span x-text="w.status === 'error' ? 'Anforderung fehlgeschlagen' : (w.days_left < 0 ? 'abgelaufen' : 'läuft in ' + w.days_left + ' Tagen ab')"></span></li>
+              </template>
+            </ul>
+          </div>
+
+          <div class="card" x-show="hosts.some(h => hostState(h).cls === 'bad' || hostState(h).cls === 'warn')">
+            <h2>Hosts mit ausgefallenen Servern</h2>
+            <ul class="plain">
+              <template x-for="h in hosts.filter(h => ['bad','warn'].includes(hostState(h).cls))" :key="h.id">
+                <li><span class="dot" :class="hostState(h).cls"></span> <strong x-text="h.domains[0]"></strong> – <span x-text="hostState(h).text"></span></li>
+              </template>
+            </ul>
+          </div>
+
+          <div class="card empty" x-show="status.counts.hosts === 0">
+            <h2>Los geht's</h2>
+            <p>Noch keine Proxy-Hosts angelegt. Ein Host leitet Anfragen für eine Domain an einen oder mehrere Server weiter.</p>
+            <button class="btn primary" @click="location.hash = '#hosts'; openHost(null)">Ersten Host anlegen</button>
+          </div>
+        </div>
+      </template>
+    </section>
+
+    <!-- ------------------------------------------------ hosts -->
+    <section x-show="view === 'hosts'">
+      <header class="page-head">
+        <h1>Proxy-Hosts</h1>
+        <div class="row gap">
+          <input class="search" type="search" placeholder="Suchen …" x-model="filter">
+          <button class="btn primary" @click="openHost(null)">+ Host hinzufügen</button>
+        </div>
+      </header>
+      <div class="card flush">
+        <table class="table">
+          <thead><tr><th></th>
+            <th><button class="sort-btn" @click="sortHostsBy('domain')" title="Nach Domain sortieren (nochmal klicken: umkehren)">
+              Domains <span x-text="sortMark('domain')"></span></button></th>
+            <th><button class="sort-btn" @click="sortHostsBy('label')" title="Nach Zielsystem sortieren (nochmal klicken: umkehren)">
+              Zielsystem <span x-text="sortMark('label')"></span></button></th>
+            <th>Ziel</th><th>Antwortzeit</th><th>TLS</th><th>Zugriff</th><th class="right">Aktionen</th></tr></thead>
+          <tbody>
+            <template x-for="h in sortedHosts()" :key="h.id">
+              <tr :class="!h.enabled && 'disabled'">
+                <td class="narrow"><span class="dot" :class="hostState(h).cls" :title="hostState(h).text"></span></td>
+                <td>
+                  <template x-for="d in h.domains" :key="d"><div><a :href="(h.certificate && h.certificate.active ? 'https://' : 'http://') + d.replace('*.', '')" target="_blank" rel="noopener" x-text="d"></a><template x-if="dsShield(d)"><a href="#checks" class="shield" :class="dsShield(d).cls" :title="dsShield(d).title">DNSSEC</a></template></div></template>
+                  <div class="muted small" x-show="h.comment" x-text="h.comment"></div>
+                </td>
+                <td><span class="system" x-show="h.target_label" x-text="h.target_label" @click="filter = h.target_label" title="Nur Hosts dieses Systems anzeigen"></span>
+                  <span class="muted" x-show="!h.target_label">–</span></td>
+                <td>
+                  <template x-if="h.kind === 'proxy'">
+                    <div>
+                      <template x-for="s in h.servers" :key="s.address">
+                        <div class="server" :title="serverTitle(s)"><span class="dot tiny" :class="serverState(s)" x-show="s.state"></span>
+                          <code x-text="h.upstream_scheme + '://' + s.address"></code><span class="tag" x-show="s.backup">Backup</span></div>
+                      </template>
+                      <div class="muted small" x-show="h.servers.length > 1" x-text="lbLabel(h.lb_method)"></div>
+                    </div>
+                  </template>
+                  <template x-if="h.kind === 'redirect'">
+                    <div><span class="tag" x-text="h.redirect_code"></span> → <code x-text="h.redirect_target"></code></div>
+                  </template>
+                </td>
+                <td class="nowrap">
+                  <template x-if="h.kind === 'proxy' && h.health.enabled">
+                    <div><template x-for="s in h.servers" :key="s.address">
+                      <div class="latency" :class="latency(s).cls" :title="latency(s).title" x-text="latency(s).text"></div>
+                    </template></div>
+                  </template>
+                  <span class="muted small" x-show="h.kind === 'proxy' && !h.health.enabled" title="Health-Check im Host aktivieren, um Antwortzeiten zu messen">kein Check</span>
+                </td>
+                <td><template x-if="hostCertBadge(h)"><span class="badge" :class="hostCertBadge(h).cls" x-text="hostCertBadge(h).text"></span></template>
+                  <span class="muted" x-show="!h.certificate">nur HTTP</span></td>
+                <td><span x-show="h.access_list_id" class="tag" x-text="aclLabel(h.access_list_id)"></span><span class="muted" x-show="!h.access_list_id">öffentlich</span></td>
+                <td class="right nowrap">
+                  <button class="btn ghost small" @click="openHost(h)">Bearbeiten</button>
+                  <details class="menu" @click.outside="$el.open = false">
+                    <summary class="btn ghost small">⋯</summary>
+                    <div class="menu-list" @click="$el.parentElement.open = false">
+                      <button @click="duplicateHost(h)">Duplizieren</button>
+                      <button @click="toggleHost(h)" x-text="h.enabled ? 'Deaktivieren' : 'Aktivieren'"></button>
+                      <button @click="showHostLog(h, 'access')">Zugriffslog</button>
+                      <button @click="showHostLog(h, 'error')">Fehlerlog</button>
+                      <button @click="showHostConfig(h)">nginx-Konfiguration</button>
+                      <button class="danger" @click="deleteHost(h)">Löschen</button>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="!hosts.length"><td colspan="8" class="empty-row">Noch keine Hosts. Lege oben rechts den ersten an.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ streams -->
+    <section x-show="view === 'streams'">
+      <header class="page-head">
+        <h1>TCP/UDP-Streams</h1>
+        <button class="btn primary" @click="openStream(null)" :disabled="status && !status.nginx.stream_module">+ Stream hinzufügen</button>
+      </header>
+      <p class="muted">Leitet rohe TCP- oder UDP-Verbindungen weiter, z. B. für Datenbanken, SSH, MQTT oder DNS.
+        Denk daran, die Ports auch im Docker-Compose freizugeben.</p>
+      <div class="alert error" x-show="status && !status.nginx.stream_module">Diese nginx-Installation enthält kein Stream-Modul.</div>
+      <div class="card flush">
+        <table class="table">
+          <thead><tr><th></th><th>Port</th><th>Ziel</th><th>Lastverteilung</th><th>Zugriff</th><th class="right">Aktionen</th></tr></thead>
+          <tbody>
+            <template x-for="s in streams" :key="s.id">
+              <tr :class="!s.enabled && 'disabled'">
+                <td class="narrow"><span class="dot" :class="streamState(s).cls" :title="streamState(s).text"></span></td>
+                <td><strong x-text="s.listen_port"></strong> <span class="tag" x-text="s.protocol === 'both' ? 'TCP+UDP' : s.protocol.toUpperCase()"></span>
+                  <div class="muted small" x-show="s.comment" x-text="s.comment"></div></td>
+                <td><template x-for="u in s.servers" :key="u.address">
+                  <div class="server" :title="serverTitle(u)"><span class="dot tiny" :class="serverState(u)" x-show="u.state"></span><code x-text="u.address"></code><span class="tag" x-show="u.backup">Backup</span></div>
+                </template></td>
+                <td x-text="lbLabel(s.lb_method)"></td>
+                <td><span x-show="s.access_list_id" class="tag" x-text="aclLabel(s.access_list_id)"></span><span class="muted" x-show="!s.access_list_id">offen</span></td>
+                <td class="right nowrap">
+                  <button class="btn ghost small" @click="openStream(s)">Bearbeiten</button>
+                  <button class="btn ghost small" @click="toggleStream(s)" x-text="s.enabled ? 'Deaktivieren' : 'Aktivieren'"></button>
+                  <button class="btn ghost small danger" @click="deleteStream(s)">Löschen</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="!streams.length"><td colspan="6" class="empty-row">Keine Streams angelegt.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ certificates -->
+    <section x-show="view === 'certs'">
+      <header class="page-head">
+        <h1>Zertifikate</h1>
+        <div class="row gap">
+          <button class="btn" @click="open('upload', { name: '' })">Eigenes hochladen</button>
+          <button class="btn primary" @click="openLE()">+ Let's Encrypt</button>
+        </div>
+      </header>
+      <p class="muted">Let's-Encrypt-Zertifikate werden automatisch 30 Tage vor Ablauf erneuert. Bei der <strong>HTTP-Challenge</strong> müssen die Domains auf diesen Server zeigen und Port 80 muss erreichbar sein.
+        Mit der <strong>DNS-Challenge</strong> setzt Proxavium über die API deines DNS-Anbieters einen TXT-Eintrag – das klappt auch für interne Server und Wildcards wie *.example.com.</p>
+      <div class="card flush">
+        <table class="table">
+          <thead><tr><th>Name</th><th>Domains</th><th>Quelle</th><th>Status</th><th>Läuft ab</th><th>Verwendet von</th><th class="right">Aktionen</th></tr></thead>
+          <tbody>
+            <template x-for="c in certs" :key="c.id">
+              <tr>
+                <td><button class="link-btn strong" :disabled="!c.active" @click="showCert(c)" x-text="c.name" title="Details anzeigen"></button></td>
+                <td><template x-for="d in c.domains" :key="d"><div x-text="d"></div></template></td>
+                <td><span x-text="c.provider === 'letsencrypt' ? 'Let\'s Encrypt' : 'Eigenes'"></span>
+                  <div class="muted small" x-show="c.provider === 'letsencrypt'" x-text="c.challenge === 'dns' ? 'DNS: ' + (c.dns_credential ? c.dns_credential.name : '?') : 'HTTP'"></div></td>
+                <td><span class="badge" :class="certBadge(c).cls" x-text="certBadge(c).text"></span>
+                  <button class="link-btn" x-show="c.status === 'error'" @click="showCertError(c)">Fehler anzeigen</button></td>
+                <td x-text="c.expires_at ? new Date(c.expires_at).toLocaleDateString('de-DE') : '–'"></td>
+                <td><template x-for="u in c.used_by" :key="u.id"><div class="small" x-text="u.domains[0]"></div></template><span class="muted" x-show="!c.used_by.length">–</span></td>
+                <td class="right nowrap">
+                  <button class="btn ghost small" :disabled="!c.active" @click="showCert(c)">Details</button>
+                  <button class="btn ghost small" :disabled="!c.active" @click="openExport(c)">Exportieren</button>
+                  <details class="menu" @click.outside="$el.open = false">
+                    <summary class="btn ghost small">⋯</summary>
+                    <div class="menu-list" @click="$el.parentElement.open = false">
+                      <button x-show="c.provider === 'letsencrypt'" :disabled="c.status === 'pending'" @click="renewCert(c)">Jetzt erneuern</button>
+                      <button class="danger" @click="deleteCert(c)">Löschen</button>
+                    </div>
+                  </details>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="!certs.length"><td colspan="7" class="empty-row">Keine Zertifikate vorhanden.</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="row between gap section-gap">
+        <h2>DNS-Zugänge</h2>
+        <button class="btn" @click="openDns(null)">+ DNS-Zugang</button>
+      </div>
+      <div class="card flush">
+        <table class="table">
+          <thead><tr><th>Name</th><th>Anbieter</th><th>Wartezeit</th><th>Verwendet von</th><th class="right">Aktionen</th></tr></thead>
+          <tbody>
+            <template x-for="d in dnsCreds" :key="d.id">
+              <tr>
+                <td><strong x-text="d.name"></strong>
+                  <div class="small" style="color: var(--bad)" x-show="!d.readable">Nicht entschlüsselbar – secret.key geändert? Bitte Zugangsdaten neu eingeben.</div></td>
+                <td x-text="d.provider_label"></td>
+                <td x-text="(d.propagation_seconds ?? provider(d.provider).propagation) + ' s'"></td>
+                <td><template x-for="u in d.used_by" :key="u.id"><div class="small" x-text="u.name"></div></template><span class="muted" x-show="!d.used_by.length">–</span></td>
+                <td class="right nowrap">
+                  <button class="btn ghost small" @click="openDns(d)">Bearbeiten</button>
+                  <button class="btn ghost small danger" @click="deleteDns(d)">Löschen</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="!dnsCreds.length"><td colspan="5" class="empty-row">Noch keine DNS-Zugänge. Lege einen an, um Zertifikate per DNS-Challenge zu holen.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ DNS & TLS -->
+    <section x-show="view === 'checks'">
+      <header class="page-head">
+        <h1>DNS &amp; TLS</h1>
+        <div class="row gap" x-show="ds.state">
+          <span class="muted small" x-text="ds.state && (ds.state.running ? 'Prüfung läuft …' : (ds.state.last_run ? 'Zuletzt geprüft ' + csWhen(ds.state.last_run) : 'Noch nicht geprüft'))"></span>
+          <button class="btn" @click="openDsSettings()">Einstellungen</button>
+          <button class="btn primary" @click="runDnssec()" :disabled="ds.state && ds.state.running" x-text="ds.state && ds.state.running ? 'Prüfe …' : 'Jetzt prüfen'"></button>
+        </div>
+      </header>
+      <p class="muted">Proxavium prüft die Hostnamen aller aktiven Proxy-Hosts von außen: DNSSEC der zuständigen Zone, öffentliche A-/AAAA-Einträge, CAA, optional DANE und ob über die öffentliche Adresse wirklich das verwaltete Zertifikat ausgeliefert wird.
+        DNS-Abfragen laufen per DNS-over-HTTPS über öffentliche, validierende Resolver. Automatisch alle <span x-text="ds.state ? ds.state.interval_hours : 6"></span> Stunden, neue Hostnamen innerhalb weniger Minuten; jeder Statuswechsel landet im Verlauf und bei den Benachrichtigungen.</p>
+
+      <template x-if="ds.settingsOpen">
+        <form class="card" @submit.prevent="saveDsSettings()">
+          <h2>Einstellungen</h2>
+          <label class="check"><input type="checkbox" x-model="ds.form.enabled"> Regelmäßig automatisch prüfen</label>
+          <div class="field-label">Resolver</div>
+          <div class="row gap wrap">
+            <template x-for="r in ds.state.resolvers" :key="r.id">
+              <label class="check inline-check"><input type="checkbox" :value="r.id" x-model="ds.form.resolvers"> <span x-text="r.label"></span> <span class="muted small" x-text="r.url.replace('https://', '')"></span></label>
+            </template>
+          </div>
+          <div class="grid2" style="margin-top:12px">
+            <label>Eigener DoH-Resolver (optional)<input x-model="ds.form.custom_url" placeholder="https://dns.example.net/dns-query" spellcheck="false">
+              <span class="hint">Zusätzlich z. B. dein eigener validierender Resolver mit DNS-over-HTTPS.</span></label>
+            <label>Interne DNS-Suffixe (nicht prüfen)<input x-model="ds.form.exclude" placeholder="local, lan, internal, home.arpa, fritz.box" spellcheck="false">
+              <span class="hint">Hostnamen mit diesen Endungen werden nie an die öffentlichen Resolver gesendet. Kommagetrennt; „lan“ trifft auch nas.lan.</span></label>
+            <label>Erwartete öffentliche Adresse(n)<input x-model="ds.form.expected" placeholder="203.0.113.5, 2001:db8::5 oder mein.dyndns.org" spellcheck="false">
+              <span class="hint">IPs oder DynDNS-Namen, auf die alle Hostnamen zeigen sollen. Leer = Adressen nur anzeigen.</span></label>
+            <label>Ausgeliefertes TLS-Zertifikat prüfen
+              <select x-model="ds.form.tls_mode">
+                <option value="public">über die öffentliche Adresse (wie ein Besucher)</option>
+                <option value="local">lokal gegen nginx (127.0.0.1) – wenn die Firewall keine NAT-Reflection kann</option>
+                <option value="off">nicht prüfen</option>
+              </select></label>
+            <label class="check"><input type="checkbox" x-model="ds.form.partial_problem"> „Teilweise erreichbar“ als Problem melden
+              <span class="hint">Wenn das Zertifikat über IPv4 stimmt, IPv6 aber von hier nicht erreichbar ist. Aus, falls der Container kein IPv6 hat.</span></label>
+            <label class="check"><input type="checkbox" x-model="ds.form.dane"> DANE/TLSA prüfen
+              <span class="hint">Nur sinnvoll, wenn du TLSA-Einträge für _443._tcp pflegst.</span></label>
+            <label>Verlauf aufbewahren (Tage)<input type="number" min="7" max="3650" x-model.number="ds.form.keep_days"></label>
+          </div>
+          <div class="actions"><button type="button" class="btn ghost" @click="ds.settingsOpen = false">Abbrechen</button><button class="btn primary">Speichern</button></div>
+        </form>
+      </template>
+
+      <div class="card flush">
+        <div class="tabs">
+          <button :class="ds.tab === 'hosts' && 'active'" @click="ds.tab = 'hosts'">Hostnamen</button>
+          <button :class="ds.tab === 'zones' && 'active'" @click="ds.tab = 'zones'">Zonen (DNSSEC)</button>
+          <button :class="ds.tab === 'history' && 'active'" @click="ds.tab = 'history'; loadHistory()">Verlauf</button>
+          <label class="check inline-check tabs-right" x-show="ds.tab !== 'history'"><input type="checkbox" x-model="ds.onlyProblems"> nur Probleme</label>
+        </div>
+
+        <!-- hostnames -->
+        <table class="table" x-show="ds.tab === 'hosts'">
+          <thead><tr><th>Hostname</th><th>DNSSEC</th><th>Adressen</th><th>CAA</th><th>DANE</th><th>TLS-Zertifikat</th></tr></thead>
+          <tbody>
+            <template x-for="r in dsHostRows()" :key="r.domain">
+              <tr class="clickable" @click="ds.hostDetail = r; open('hostcheck', {})">
+                <td><strong x-text="r.domain"></strong><div class="muted small" x-show="r.zone" x-text="'Zone ' + r.zone"></div></td>
+                <td><span class="badge" :class="dsBadge(r.zone_status === 'expiring' ? 'secure' : r.zone_status, r.zone_status === 'expiring').cls" x-text="dsBadge(r.zone_status === 'expiring' ? 'secure' : r.zone_status, r.zone_status === 'expiring').text"></span></td>
+                <td><span class="badge" :class="statusBadge(r.address.status).cls" x-text="statusBadge(r.address.status).text"></span>
+                  <div class="small muted"><template x-for="a in (r.address.addresses || []).slice(0, 2)"><div><code x-text="a"></code></div></template></div></td>
+                <td><span class="badge" :class="statusBadge(r.caa.status).cls" x-text="statusBadge(r.caa.status).text"></span></td>
+                <td><span class="badge" :class="statusBadge(r.dane.status).cls" x-text="statusBadge(r.dane.status).text"></span></td>
+                <td><span class="badge" :class="statusBadge(r.tls.status).cls" x-text="statusBadge(r.tls.status).text"></span>
+                  <div class="small text-bad" x-show="r.tls.status === 'mismatch' && r.tls.served" x-text="r.tls.served && ('ausgeliefert: ' + (r.tls.served.subject || r.tls.served.sans[0]))"></div></td>
+              </tr>
+            </template>
+            <tr x-show="!dsHostRows().length"><td colspan="6" class="empty-row" x-text="ds.onlyProblems ? 'Keine Probleme gefunden.' : 'Noch keine aktiven, öffentlichen Hostnamen.'"></td></tr>
+          </tbody>
+        </table>
+
+        <!-- zones -->
+        <table class="table" x-show="ds.tab === 'zones'">
+          <thead><tr><th>Status</th><th>Zone</th><th>Hostnamen</th><th>Resolver</th><th>Algorithmus</th><th>Signatur gültig bis</th></tr></thead>
+          <tbody>
+            <template x-for="r in dsRows()" :key="r.zone || r.domains[0]">
+              <tr class="clickable" @click="r.overall && (ds.detail = r, open('dnssec', {}))">
+                <td><span class="badge" :class="dsBadge(r.overall, r.expiring).cls" x-text="dsBadge(r.overall, r.expiring).text"></span></td>
+                <td><strong x-text="r.zone || r.domains[0]"></strong>
+                  <div class="small" :class="['bogus','error','mixed'].includes(r.overall) || r.expiring ? 'text-bad' : 'muted'" x-show="r.message" x-text="r.message"></div></td>
+                <td class="small"><template x-for="d in r.domains.slice(0, 4)"><div><code x-text="d"></code></div></template>
+                  <span class="muted" x-show="r.domains.length > 4" x-text="'+ ' + (r.domains.length - 4) + ' weitere'"></span></td>
+                <td class="nowrap"><template x-for="(res, rid) in r.per_resolver" :key="rid">
+                  <span class="resolver-dot" :class="dsBadge(res.status).cls" :title="(ds.state.active[rid] || rid) + ': ' + dsBadge(res.status).text + (res.message ? ' – ' + res.message : '')"
+                        x-text="(ds.state.active[rid] || rid).slice(0, 2)"></span></template>
+                  <span class="muted" x-show="!Object.keys(r.per_resolver || {}).length">–</span></td>
+                <td class="small" x-text="r.algorithm || '–'"></td>
+                <td class="small nowrap" x-text="r.sig_expires ? certDate(r.sig_expires) : '–'"></td>
+              </tr>
+            </template>
+            <tr x-show="!dsRows().length"><td colspan="6" class="empty-row" x-text="ds.onlyProblems ? 'Keine Probleme gefunden.' : 'Noch keine aktiven Proxy-Hosts.'"></td></tr>
+          </tbody>
+        </table>
+
+        <!-- history -->
+        <div x-show="ds.tab === 'history'">
+          <div class="row gap" style="padding:10px 16px">
+            <select x-model="ds.histKind" @change="loadHistory()">
+              <option value="">Alle Arten</option>
+              <template x-for="(label, k) in ds.kinds" :key="k"><option :value="k" x-text="label"></option></template>
+            </select>
+            <input x-model="ds.histFilter" placeholder="Filter: Hostname, Zone, Server …" style="max-width:320px">
+          </div>
+          <table class="table">
+            <thead><tr><th>Zeit</th><th>Art</th><th>Betrifft</th><th>Status</th><th>Meldung</th></tr></thead>
+            <tbody>
+              <template x-for="e in histRows()" :key="e.id">
+                <tr>
+                  <td class="small nowrap" x-text="certDate(e.ts)"></td>
+                  <td><span class="tag" x-text="kindName(e.kind)"></span></td>
+                  <td><strong x-text="e.subject"></strong></td>
+                  <td class="nowrap"><span class="badge" :class="statusBadge(e.status, e.kind).cls" x-text="statusBadge(e.status, e.kind).text"></span>
+                    <span class="muted small" x-show="e.previous" x-text="'← ' + statusBadge(e.previous, e.kind).text"></span></td>
+                  <td class="small" :class="e.problem ? 'text-bad' : 'muted'" x-text="e.message"></td>
+                </tr>
+              </template>
+              <tr x-show="!histRows().length"><td colspan="5" class="empty-row">Noch keine Ereignisse. Es wird nur gespeichert, wenn sich ein Status ändert.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <p class="hint">„Nicht signiert“ ist kein Fehler, die Zone nutzt einfach kein DNSSEC. Kritisch sind „Ungültig“ (validierende Resolver liefern für die Zone keine Antwort), „Abweichung“ bei Adressen oder Zertifikat und „Blockiert“ bei CAA (Let's Encrypt darf nicht mehr ausstellen).</p>
+    </section>
+
+    <!-- ------------------------------------------------ access lists -->
+    <section x-show="view === 'acls'">
+      <header class="page-head">
+        <h1>Zugriffslisten</h1>
+        <button class="btn primary" @click="open('acl', aclForm(null))">+ Zugriffsliste</button>
+      </header>
+      <p class="muted">Schütze Hosts per IP-Freigabe und/oder Benutzername + Passwort. Bei Streams wirken nur die IP-Regeln.</p>
+      <div class="card flush">
+        <table class="table">
+          <thead><tr><th>Name</th><th>IP-Regeln</th><th>Benutzer</th><th>Logik</th><th>Verwendet</th><th class="right">Aktionen</th></tr></thead>
+          <tbody>
+            <template x-for="a in acls" :key="a.id">
+              <tr>
+                <td><strong x-text="a.name"></strong><div class="muted small" x-show="a.comment" x-text="a.comment"></div></td>
+                <td><template x-for="r in a.rules.slice(0, 4)"><div class="small"><span class="tag" :class="r.action" x-text="r.action === 'allow' ? 'erlauben' : 'sperren'"></span> <code x-text="r.address"></code></div></template>
+                  <span class="muted small" x-show="a.rules.length > 4" x-text="'+ ' + (a.rules.length - 4) + ' weitere'"></span>
+                  <span class="muted" x-show="!a.rules.length">–</span></td>
+                <td x-text="a.users.length ? a.users.map(u => u.username).join(', ') : '–'"></td>
+                <td x-text="a.rules.length && a.users.length ? (a.satisfy === 'any' ? 'IP oder Passwort' : 'IP und Passwort') : (a.users.length ? 'Passwort' : 'IP')"></td>
+                <td x-text="a.used_by_hosts + ' Hosts, ' + a.used_by_streams + ' Streams'"></td>
+                <td class="right nowrap">
+                  <button class="btn ghost small" @click="open('acl', aclForm(a))">Bearbeiten</button>
+                  <button class="btn ghost small danger" @click="deleteAcl(a)">Löschen</button>
+                </td>
+              </tr>
+            </template>
+            <tr x-show="!acls.length"><td colspan="6" class="empty-row">Keine Zugriffslisten angelegt.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ CrowdSec -->
+    <section x-show="view === 'crowdsec'">
+      <header class="page-head">
+        <h1>CrowdSec</h1>
+        <div class="row gap" x-show="cs.config && cs.config.configured">
+          <span class="muted small" x-text="cs.config && (cs.config.machine + ' @ ' + cs.config.url)"></span>
+          <button class="btn" @click="testCs()">Verbindung testen</button>
+          <button class="btn" @click="openCsConfig()">Einstellungen</button>
+        </div>
+      </header>
+
+      <template x-if="cs.config && !cs.config.configured">
+        <div class="card">
+          <h2>Mit deiner CrowdSec-LAPI verbinden</h2>
+          <p class="muted">Proxavium meldet sich wie <code>cscli</code> als eigene „Machine“ an deiner Local API an, z. B. auf der OPNsense. Damit kannst du IPs und Netze manuell sperren und die letzten Meldungen sehen. Umgesetzt werden die Sperren von deinen Bouncern, etwa dem Firewall-Bouncer der OPNsense.</p>
+          <ol class="steps">
+            <li>Auf der LAPI einen eigenen Zugang anlegen. Das <code>-f /dev/null</code> verhindert, dass die Zugangsdaten der OPNsense überschrieben werden:
+              <pre class="code small">cscli machines add proxavium-gui --password 'EIN-LANGES-PASSWORT' -f /dev/null</pre></li>
+            <li>Die LAPI muss vom Proxavium-Server aus erreichbar sein, meist <code>http://&lt;OPNsense-IP&gt;:8080</code>.</li>
+          </ol>
+          <div class="actions"><button class="btn primary" @click="openCsConfig()">Verbindung einrichten</button></div>
+        </div>
+      </template>
+
+      <template x-if="cs.config && cs.config.configured">
+        <div>
+          <div class="alert error pre" x-show="cs.error" x-text="cs.error"></div>
+          <form class="card" @submit.prevent="sendBan()">
+            <h2>IP-Adresse oder Netz melden</h2>
+            <div class="ban-grid">
+              <label>IP oder Netz (CIDR)<input x-model="ban.value" placeholder="203.0.113.7 oder 198.51.100.0/24" required spellcheck="false" @input="ban.allowlisted = false; ban.bypass = false; ban.error = ''"></label>
+              <label>Dauer
+                <select x-model="ban.duration">
+                  <option value="1h">1 Stunde</option><option value="4h">4 Stunden</option><option value="24h">24 Stunden</option>
+                  <option value="168h">7 Tage</option><option value="720h">30 Tage</option><option value="8760h">1 Jahr</option>
+                  <option value="custom">Eigene …</option>
+                </select></label>
+              <label x-show="ban.duration === 'custom'">Eigene Dauer<input x-model="ban.customDuration" placeholder="z. B. 90m, 12h, 14d" :required="ban.duration === 'custom'"></label>
+              <label>Aktion
+                <select x-model="ban.type"><option value="ban">Sperren (ban)</option><option value="captcha">Captcha</option></select></label>
+            </div>
+            <label>Grund (optional)<input x-model="ban.reason" maxlength="200" placeholder="z. B. Login-Brute-Force auf seafile, Spam-Bot …"></label>
+            <p class="hint" x-show="ban.type === 'captcha'">Captcha setzen nur Bouncer um, die das können, z. B. ein nginx- oder Traefik-Bouncer. Der Firewall-Bouncer der OPNsense ignoriert es.</p>
+            <div class="alert warn" x-show="isPrivate(ban.value)">Das ist eine private bzw. lokale Adresse. Der Firewall-Bouncer sperrt sie unter Umständen auch für Geräte in deinem LAN.</div>
+            <div class="alert error pre" x-show="ban.error" x-text="ban.error"></div>
+            <label class="check" x-show="ban.allowlisted"><input type="checkbox" x-model="ban.bypass"> Allowlist ignorieren und trotzdem melden</label>
+            <div class="actions"><button class="btn primary" :disabled="ban.busy" x-text="ban.busy ? 'Melde …' : 'An LAPI melden'"></button></div>
+          </form>
+
+          <div class="row between gap section-gap">
+            <h2>Zuletzt gemeldet</h2>
+            <form class="row gap filters" @submit.prevent="loadCsAlerts()">
+              <select x-model="cs.since" @change="loadCsAlerts()">
+                <option value="1h">letzte Stunde</option><option value="24h">letzte 24 Stunden</option>
+                <option value="168h">letzte 7 Tage</option><option value="720h">letzte 30 Tage</option>
+              </select>
+              <label class="check inline-check"><input type="checkbox" x-model="cs.active" @change="loadCsAlerts()"> nur aktive Sperren</label>
+              <label class="check inline-check"><input type="checkbox" x-model="cs.manualOnly"> nur manuelle</label>
+              <input class="search" type="search" x-model="cs.search" placeholder="IP oder Netz suchen …" @search="loadCsAlerts()">
+              <button class="btn small" :disabled="cs.loading" x-text="cs.loading ? 'Lade …' : 'Aktualisieren'"></button>
+            </form>
+          </div>
+          <div class="card flush">
+            <table class="table">
+              <thead><tr><th>Zeit</th><th>IP / Netz</th><th>Szenario / Grund</th><th>Gemeldet von</th><th>Sperre</th><th class="right">Aktion</th></tr></thead>
+              <tbody>
+                <template x-for="a in csRows()" :key="a.id">
+                  <tr :class="!a.active && 'disabled'">
+                    <td class="nowrap" :title="new Date(a.created_at).toLocaleString('de-DE')" x-text="csWhen(a.created_at)"></td>
+                    <td><code x-text="a.source.value"></code>
+                      <div class="muted small" x-show="a.source.cn || a.source.as_name" x-text="[flag(a.source.cn), a.source.as_name].filter(Boolean).join(' · ')"></div></td>
+                    <td><span x-text="a.scenario"></span><span class="tag" x-show="a.manual" style="margin-left:6px">manuell</span>
+                      <div class="muted small" x-show="!a.manual && a.events_count" x-text="a.events_count + ' Ereignisse'"></div></td>
+                    <td x-text="a.machine_id || '–'"></td>
+                    <td><template x-for="d in a.decisions" :key="d.id">
+                      <div><span class="badge" :class="d.active ? (d.type === 'ban' ? 'bad' : 'warn') : ''"
+                                 x-text="d.type + (d.active ? ' · noch ' + fmtGoDuration(d.duration) : ' · abgelaufen')"></span></div>
+                    </template><span class="muted" x-show="!a.decisions.length">keine</span></td>
+                    <td class="right nowrap"><template x-for="d in a.decisions.filter(d => d.active)" :key="d.id">
+                      <button class="btn ghost small" @click="unban(a, d)">Aufheben</button></template></td>
+                  </tr>
+                </template>
+                <tr x-show="!csRows().length && !cs.loading"><td colspan="6" class="empty-row">Keine Meldungen in diesem Zeitraum.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="hint">Community-Blocklisten (CAPI) werden hier nicht angezeigt. Die Liste aktualisiert sich alle 30 Sekunden.</p>
+        </div>
+      </template>
+    </section>
+
+    <!-- ------------------------------------------------ audit & logs -->
+    <section x-show="view === 'audit'">
+      <header class="page-head"><h1>Protokoll &amp; Logs</h1></header>
+      <div class="card">
+        <div class="row gap between">
+          <h2>nginx-Logs</h2>
+          <div class="row gap">
+            <select x-model="logFile" @change="loadLog()">
+              <option value="error">Fehlerlog (global)</option>
+              <option value="access">Zugriffslog (global)</option>
+              <option value="stream">Stream-Log</option>
+              <template x-for="h in hosts" :key="h.id">
+                <option :value="'host-' + h.id" x-text="'Zugriffe: ' + h.domains[0]"></option>
+              </template>
+            </select>
+            <button class="btn small" @click="loadLog()">Aktualisieren</button>
+          </div>
+        </div>
+        <pre class="code log" x-text="logContent"></pre>
+      </div>
+      <div class="card flush">
+        <h2 class="pad">Änderungsprotokoll</h2>
+        <table class="table">
+          <thead><tr><th>Zeit</th><th>Benutzer</th><th>Aktion</th><th>Objekt</th><th>Details</th></tr></thead>
+          <tbody>
+            <template x-for="r in auditRows" :key="r.id">
+              <tr>
+                <td class="nowrap" x-text="fmtDate(r.ts)"></td>
+                <td x-text="r.username"></td>
+                <td x-text="auditLabel(r.action)"></td>
+                <td x-text="r.target"></td>
+                <td class="small muted clip" :title="r.detail" x-text="r.detail"></td>
+              </tr>
+            </template>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------ settings -->
+    <section x-show="view === 'settings'">
+      <header class="page-head"><h1>Einstellungen</h1></header>
+      <div class="grid2">
+        <form class="card" @submit.prevent="saveSettings()">
+          <h2>Allgemein</h2>
+          <label>E-Mail für Let's Encrypt
+            <input type="email" x-model="settings.le_email" placeholder="admin@example.com">
+            <span class="hint">Für Ablauf-Warnungen von Let's Encrypt. Optional.</span>
+          </label>
+          <label class="check"><input type="checkbox" x-model="settings.le_staging"> Let's-Encrypt-Testumgebung (Staging) verwenden
+            <span class="hint">Zum Ausprobieren ohne Rate-Limits – die Zertifikate sind nicht vertrauenswürdig.</span></label>
+          <label>Anfragen an unbekannte Domains
+            <select x-model="settings.default_action">
+              <option value="404">404 Nicht gefunden</option>
+              <option value="444">Verbindung schließen (444)</option>
+              <option value="redirect">Weiterleiten zu …</option>
+            </select>
+          </label>
+          <label x-show="settings.default_action === 'redirect'">Weiterleitungsziel
+            <input x-model="settings.default_redirect" placeholder="https://example.com"></label>
+          <div class="actions"><button class="btn primary">Speichern</button></div>
+        </form>
+
+        <div class="card">
+          <h2>Benutzer</h2>
+          <table class="table compact">
+            <tbody>
+              <template x-for="u in users" :key="u.id">
+                <tr><td><strong x-text="u.username"></strong> <span class="muted small" x-show="u.username === user">(du)</span></td>
+                  <td><span class="badge" :class="u.totp_enabled ? 'ok' : ''" x-text="u.totp_enabled ? '2FA aktiv' : 'ohne 2FA'"></span></td>
+                  <td class="right nowrap">
+                    <button class="btn ghost small" x-show="u.username !== user && u.totp_enabled" @click="resetUser2fa(u)" title="Falls das Handy verloren ging">2FA zurücksetzen</button>
+                    <button class="btn ghost small danger" x-show="u.username !== user" @click="deleteUser(u)">Löschen</button></td></tr>
+              </template>
+            </tbody>
+          </table>
+          <div class="actions">
+            <button class="btn" @click="open('password', { current_password: '', new_password: '', new_password2: '' })">Mein Passwort ändern</button>
+            <button class="btn" @click="open('user', { username: '', password: '' })">+ Benutzer</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Zwei-Faktor-Anmeldung</h2>
+          <template x-if="!twofa.enabled">
+            <div>
+              <p class="muted">Schütze dein Konto zusätzlich mit einem Code aus einer Authenticator-App (z. B. Aegis, 2FAS, Google Authenticator, Microsoft Authenticator, 1Password, Bitwarden).</p>
+              <div class="actions"><button class="btn primary" @click="openTotpSetup()">Einrichten</button></div>
+            </div>
+          </template>
+          <template x-if="twofa.enabled">
+            <div>
+              <p><span class="badge ok">Aktiv</span> <span class="muted" x-text="'Noch ' + twofa.recovery_codes_left + ' Wiederherstellungscodes übrig'"></span></p>
+              <div class="alert error" x-show="twofa.recovery_codes_left <= 2">Fast keine Wiederherstellungscodes mehr übrig – erzeuge neue.</div>
+              <div class="actions">
+                <button class="btn" @click="openTotpCodes()">Neue Wiederherstellungscodes</button>
+                <button class="btn ghost danger" @click="openTotpDisable()">Deaktivieren</button>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="card">
+          <h2>nginx</h2>
+          <template x-if="status">
+            <dl class="kv">
+              <dt>Version</dt><dd x-text="status.nginx.version"></dd>
+              <dt>Status</dt><dd x-text="status.nginx.running ? 'läuft (PID ' + status.nginx.pid + ')' : 'gestoppt'"></dd>
+              <dt>Stream-Modul</dt><dd x-text="status.nginx.stream_module ? 'vorhanden' : 'fehlt'"></dd>
+              <dt>HTTP/3 (QUIC)</dt><dd x-text="status.nginx.http3 ? 'verfügbar' : 'nicht verfügbar'"></dd>
+              <dt>IPv6</dt><dd x-text="status.nginx.ipv6 ? 'aktiv' : 'nicht verfügbar'"></dd>
+              <dt>Ports</dt><dd x-text="'HTTP ' + status.ports.http + ', HTTPS ' + status.ports.https + ', GUI ' + status.ports.admin"></dd>
+            </dl>
+          </template>
+          <div class="actions">
+            <button class="btn" @click="showFullConfig()">Aktive Konfiguration ansehen</button>
+            <button class="btn" @click="reapply()">Neu anwenden</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="row between gap"><h2>Benachrichtigungen</h2><button class="btn small" @click="openChannel(null)">+ Kanal</button></div>
+          <p class="muted">Meldungen bei Statuswechseln: DNS- und TLS-Prüfungen, Zertifikate, Health-Checks, nginx-Konfiguration. Je Kanal wählbar; jede Änderung wird genau einmal gemeldet, Entwarnungen eingeschlossen.</p>
+          <template x-for="c in notifyChannels" :key="c.id">
+            <div class="certcard">
+              <div class="row between gap wrap">
+                <div><strong x-text="c.name"></strong> <span class="muted small nowrap" x-text="notifyTypes[c.type] || c.type"></span>
+                  <span class="badge" x-show="!c.enabled">aus</span></div>
+                <div class="row gap">
+                  <button class="btn ghost small" @click="testChannel(c)" :disabled="!!c.testing" x-text="c.testing ? 'Sende …' : 'Testen'"></button>
+                  <button class="btn ghost small" @click="openChannel(c)">Bearbeiten</button>
+                  <button class="btn ghost small danger" @click="deleteChannel(c)">Löschen</button>
+                </div>
+              </div>
+              <div class="small muted" x-text="(c.kinds || []).map(k => kindName(k)).join(', ')"></div>
+              <div class="small text-bad" x-show="c.last_error" x-text="'Letzter Fehler: ' + c.last_error"></div>
+              <div class="small muted" x-show="c.last_sent && !c.last_error" x-text="'Zuletzt gesendet ' + csWhen(c.last_sent)"></div>
+            </div>
+          </template>
+          <p class="muted small" x-show="!notifyChannels.length">Noch kein Kanal eingerichtet.</p>
+          <p class="small" :class="notifyQueue && notifyQueue.failing ? 'text-bad' : 'muted'" x-show="notifyQueue && notifyQueue.pending"
+             x-text="notifyQueue && (notifyQueue.pending + ' Meldung(en) in der Warteschlange' + (notifyQueue.failing ? ', davon ' + notifyQueue.failing + ' mit Fehlversuchen – wird mit wachsendem Abstand erneut versucht' : ''))"></p>
+        </div>
+
+        <div class="card">
+          <div class="row between gap"><h2>API</h2><button class="btn small" @click="openKey()">+ Schlüssel</button></div>
+          <p class="muted">Alle Funktionen sind auch per REST-API nutzbar, Dokumentation unter <a href="/api/docs" target="_blank">/api/docs</a>.
+            Für Skripte und Automatisierung: API-Schlüssel, gesendet als <code>Authorization: Bearer pxv_…</code>. Aktionen per Schlüssel stehen im Protokoll mit dem Schlüsselnamen.</p>
+          <template x-for="k in apiKeys" :key="k.id">
+            <div class="certcard">
+              <div class="row between gap wrap">
+                <div><strong x-text="k.name"></strong> <code class="small" x-text="k.prefix + '…'"></code>
+                  <span class="badge" :class="k.scope === 'write' ? 'warn' : ''" x-text="k.scope === 'write' ? 'lesen + schreiben' : 'nur lesen'"></span>
+                  <span class="badge bad" x-show="k.expired">abgelaufen</span><span class="badge" x-show="!k.enabled">aus</span></div>
+                <div class="row gap">
+                  <button class="btn ghost small" @click="toggleKey(k)" x-text="k.enabled ? 'Deaktivieren' : 'Aktivieren'"></button>
+                  <button class="btn ghost small danger" @click="deleteKey(k)">Löschen</button>
+                </div>
+              </div>
+              <div class="small muted" x-text="(k.expires_at ? 'Läuft ab ' + certDate(k.expires_at) : 'Unbegrenzt gültig') + ' · ' + (k.last_used_at ? 'zuletzt benutzt ' + csWhen(k.last_used_at) : 'noch nie benutzt')"></div>
+            </div>
+          </template>
+          <p class="muted small" x-show="!apiKeys.length">Noch kein Schlüssel angelegt.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============================================================ modals -->
+  <div class="backdrop" x-show="modal" x-transition.opacity @keydown.escape.window="!(modal === 'totp' && form.step === 'codes') && close()" @mousedown.self="!(modal === 'totp' && form.step === 'codes') && close()">
+
+    <!-- ------------------------------------------------ host form -->
+    <template x-if="modal === 'host'">
+      <form class="modal wide" @submit.prevent="saveHost()">
+        <header><h2 x-text="form.id ? 'Host bearbeiten' : (form.copy_of ? 'Kopie von ' + form.copy_of : 'Neuer Host')"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="tabs">
+          <button type="button" :class="tab === 'general' && 'active'" @click="tab = 'general'">Allgemein</button>
+          <button type="button" :class="tab === 'tls' && 'active'" @click="tab = 'tls'">TLS / HTTPS</button>
+          <button type="button" :class="tab === 'access' && 'active'" @click="tab = 'access'">Zugriff</button>
+          <button type="button" :class="tab === 'health' && 'active'" @click="tab = 'health'" x-show="form.kind === 'proxy'">Health-Check</button>
+          <button type="button" :class="tab === 'advanced' && 'active'" @click="tab = 'advanced'">Erweitert</button>
+        </div>
+        <div class="body">
+          <div x-show="tab === 'general'">
+            <div class="segmented">
+              <button type="button" :class="form.kind === 'proxy' && 'active'" @click="form.kind = 'proxy'">Reverse Proxy</button>
+              <button type="button" :class="form.kind === 'redirect' && 'active'" @click="form.kind = 'redirect'">Weiterleitung</button>
+            </div>
+            <label>Domains
+              <div class="chips" @click="$refs.domainField.focus()">
+                <template x-for="(d, i) in form.domains" :key="d"><span class="chip"><span x-text="d"></span><button type="button" @click.stop="form.domains.splice(i, 1)">×</button></span></template>
+                <input x-ref="domainField" x-model="domainInput" @keydown="domainKey($event)" @blur="addDomains()" @paste.prevent="domainInput += $event.clipboardData.getData('text'); addDomains()"
+                       :placeholder="form.domains.length ? '' : 'app.example.com, www.app.example.com'" autofocus>
+              </div>
+              <span class="hint">Mit Enter oder Komma trennen. Wildcards wie *.example.com sind erlaubt.</span>
+              <span class="hint copy-hint" x-show="form.copy_of && !form.id">Kopie: Ziel-Server, Zertifikat, Zugriffsliste, Health-Check und alle anderen Einstellungen wurden übernommen – trag nur noch die neuen Domains ein.</span>
+            </label>
+
+            <template x-if="form.kind === 'proxy'">
+              <div>
+                <label>Zielsystem <span class="muted">(optional)</span>
+                  <input x-model="form.target_label" list="known-labels" maxlength="64" placeholder="z. B. DOCKERSRV22" autocomplete="off" spellcheck="false">
+                  <datalist id="known-labels"><template x-for="l in knownLabels()" :key="l"><option :value="l"></option></template></datalist>
+                  <span class="hint">Nur zur Übersicht: auf welchem internen Server das Ziel läuft.</span>
+                </label>
+                <div class="row gap between"><div class="field-label">Ziel-Server</div>
+                  <label class="inline">Protokoll zum Backend <select x-model="form.upstream_scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></label></div>
+                <div class="servers">
+                  <div class="server-row head stream-cols"><span>Adresse (host:port)</span><span>Gewicht</span><span>Backup</span><span></span></div>
+                  <template x-for="(s, i) in form.servers" :key="i">
+                    <div class="server-row stream-cols">
+                      <input x-model="s.address" placeholder="192.168.1.10:8080" required>
+                      <input type="number" min="1" max="1000" x-model="s.weight">
+                      <input type="checkbox" x-model="s.backup" title="Nur verwenden, wenn alle anderen ausfallen">
+                      <button type="button" class="btn ghost small" @click="form.servers.splice(i, 1)" x-show="form.servers.length > 1" title="Entfernen">×</button>
+                    </div>
+                  </template>
+                  <button type="button" class="btn ghost small" @click="form.servers.push({ address: '', weight: 1, backup: false, max_fails: 3, fail_timeout: 10 })">+ Weiterer Server (Load-Balancing)</button>
+                </div>
+                <label x-show="form.servers.length > 1">Lastverteilung
+                  <select x-model="form.lb_method">
+                    <option value="round_robin">Reihum (Round Robin, gewichtet)</option>
+                    <option value="least_conn">Wenigste aktive Verbindungen</option>
+                    <option value="ip_hash">Gleicher Client → gleicher Server (IP-Hash)</option>
+                    <option value="random">Zufällig (zwei wählen, weniger ausgelasteten nehmen)</option>
+                  </select>
+                </label>
+                <label class="check"><input type="checkbox" x-model="form.websockets"> WebSockets unterstützen</label>
+              </div>
+            </template>
+
+            <template x-if="form.kind === 'redirect'">
+              <div>
+                <label>Weiterleiten nach<input x-model="form.redirect_target" placeholder="https://neue-domain.de" required></label>
+                <div class="grid2 tight">
+                  <label>Statuscode
+                    <select x-model.number="form.redirect_code">
+                      <option value="301">301 – dauerhaft</option><option value="302">302 – vorübergehend</option>
+                      <option value="307">307 – vorübergehend (Methode bleibt)</option><option value="308">308 – dauerhaft (Methode bleibt)</option>
+                    </select></label>
+                  <label class="check pad-top"><input type="checkbox" x-model="form.preserve_path"> Pfad und Parameter übernehmen</label>
+                </div>
+              </div>
+            </template>
+            <label>Kommentar<input x-model="form.comment" placeholder="optional, z. B. „Nextcloud im Keller“"></label>
+          </div>
+
+          <div x-show="tab === 'tls'">
+            <label>Zertifikat
+              <select x-model="form.cert_choice">
+                <option value="">Kein Zertifikat (nur HTTP)</option>
+                <option value="new">Neues Let's-Encrypt-Zertifikat anfordern</option>
+                <template x-for="c in certs" :key="c.id">
+                  <option :value="String(c.id)" x-text="c.name + ' (' + c.domains.join(', ') + ')' + (c.status !== 'valid' ? ' – ' + c.status : '')" :selected="String(c.id) === form.cert_choice"></option>
+                </template>
+              </select>
+            </label>
+            <template x-if="form.cert_choice === 'new'">
+              <div class="alert info">
+                Nach dem Speichern wird ein Zertifikat für <strong x-text="form.domains.join(', ') || 'die angegebenen Domains'"></strong> angefordert.
+              <div class="field-label">Nachweis der Domain</div>
+              <div class="segmented on-info">
+                <button type="button" :class="form.le_challenge === 'http' && 'active'" @click="form.le_challenge = 'http'">HTTP (Port 80)</button>
+                <button type="button" :class="form.le_challenge === 'dns' && 'active'" @click="form.le_challenge = 'dns'">DNS-API</button>
+              </div>
+              <template x-if="form.le_challenge === 'dns'">
+                <label>DNS-Zugang
+                  <select x-model="form.le_dns_id">
+                    <option value="">– bitte wählen –</option>
+                    <template x-for="d in dnsCreds" :key="d.id"><option :value="String(d.id)" x-text="d.name + ' (' + d.provider_label + ')'" :selected="String(d.id) === form.le_dns_id"></option></template>
+                  </select>
+                  <span class="hint" x-show="!dnsCreds.length">Noch keine DNS-Zugänge – lege unter <a href="#certs" @click="close()">Zertifikate → DNS-Zugänge</a> einen an.</span>
+                  <span class="hint" x-show="dnsCreds.length">Wildcards wie *.example.com sind möglich. Die Ausstellung dauert so lange wie die Wartezeit des Zugangs.</span>
+                </label>
+              </template>
+              <div class="alert error" x-show="form.le_challenge === 'http' && hasWildcard(form.domains)">Wildcard-Domains gehen nur mit der DNS-Challenge.</div>
+                <label>E-Mail (optional)<input type="email" x-model="form.le_email" placeholder="admin@example.com"></label>
+              </div>
+            </template>
+            <fieldset :disabled="!form.cert_choice">
+              <label class="check"><input type="checkbox" x-model="form.force_https"> HTTP automatisch auf HTTPS umleiten</label>
+              <label class="check"><input type="checkbox" x-model="form.http2"> HTTP/2 aktivieren</label>
+              <label class="check" :class="status && !status.nginx.http3 && 'disabled'"><input type="checkbox" x-model="form.http3" :disabled="status && !status.nginx.http3"> HTTP/3 (QUIC) aktivieren
+                <span class="hint" x-show="!status || status.nginx.http3">Braucht zusätzlich UDP-Port 443: in der docker-compose.yml <code>"443:443/udp"</code> freigeben und auf der Firewall weiterleiten. Browser, die HTTP/3 nicht erreichen, nutzen automatisch HTTP/2.</span>
+                <span class="hint" x-show="status && !status.nginx.http3">Diese nginx-Version unterstützt kein HTTP/3 (nötig: nginx ab 1.25 mit QUIC-Modul).</span></label>
+              <label class="check"><input type="checkbox" x-model="form.hsts"> HSTS senden <span class="hint">Browser merken sich, die Seite nur noch per HTTPS aufzurufen (2 Jahre). Erst aktivieren, wenn HTTPS sicher funktioniert.</span></label>
+            </fieldset>
+          </div>
+
+          <div x-show="tab === 'access'">
+            <label>Zugriffsliste
+              <select x-model="form.access_list_id">
+                <option value="">Öffentlich – keine Einschränkung</option>
+                <template x-for="a in acls" :key="a.id"><option :value="String(a.id)" x-text="a.name" :selected="String(a.id) === form.access_list_id"></option></template>
+              </select>
+              <span class="hint">Zugriffslisten verwaltest du unter <a href="#acls" @click="close()">Zugriffslisten</a>.</span>
+            </label>
+          </div>
+
+          <div x-show="tab === 'health'">
+            <p class="muted">Proxavium prüft die Ziel-Server regelmäßig. Ausgefallene Server werden automatisch aus der Rotation genommen und nach Erholung wieder aufgenommen. Fallen alle aus, bleiben alle aktiv.</p>
+            <label class="check"><input type="checkbox" x-model="form.health.enabled"> Aktive Health-Checks</label>
+            <fieldset :disabled="!form.health.enabled" class="grid2 tight">
+              <label>Art<select x-model="form.health.type"><option value="http">HTTP-Anfrage</option><option value="tcp">Nur TCP-Verbindung</option></select></label>
+              <label x-show="form.health.type === 'http'">Pfad<input x-model="form.health.path" placeholder="/health"></label>
+              <label x-show="form.health.type === 'http'">Erwarteter Status<input x-model="form.health.expect" placeholder="200-399"></label>
+              <label>Intervall (s)<input type="number" min="2" x-model="form.health.interval"></label>
+              <label>Timeout (s)<input type="number" min="1" x-model="form.health.timeout"></label>
+              <label>Ausfall nach … Fehlern<input type="number" min="1" x-model="form.health.fall"></label>
+              <label>Wieder aktiv nach … Erfolgen<input type="number" min="1" x-model="form.health.rise"></label>
+            </fieldset>
+            <div class="field-label">Passive Prüfung durch nginx</div>
+            <div class="servers">
+              <div class="server-row head small-cols"><span>Server</span><span>max. Fehler</span><span>Pause (s)</span></div>
+              <template x-for="(s, i) in form.servers" :key="i">
+                <div class="server-row small-cols"><code x-text="s.address || '–'"></code><input type="number" min="0" x-model="s.max_fails"><input type="number" min="1" x-model="s.fail_timeout"></div>
+              </template>
+            </div>
+          </div>
+
+          <div x-show="tab === 'advanced'">
+            <div class="grid2 tight" x-show="form.kind === 'proxy'">
+              <label>Max. Upload-Größe<input x-model="form.client_max_body_size" placeholder="10m"><span class="hint">z. B. 10m, 1g; 0 = unbegrenzt</span></label>
+              <label>Timeout zum Backend (s)<input type="number" min="1" x-model="form.read_timeout"></label>
+            </div>
+            <label>Eigene nginx-Konfiguration
+              <textarea class="mono" rows="8" x-model="form.custom_config" placeholder="# wird in den server-Block eingefügt, z. B.&#10;location /api/ {&#10;    proxy_pass http://10.0.0.5:3000;&#10;}"></textarea>
+              <span class="hint">Wird vor dem Aktivieren von nginx geprüft. Fehlerhafte Konfiguration wird abgelehnt.</span>
+            </label>
+            <label class="check"><input type="checkbox" x-model="form.enabled"> Host aktiv</label>
+          </div>
+
+          <div class="alert error" x-show="formError"><div x-text="formError" class="pre"></div><pre class="code small" x-show="nginxError" x-text="nginxError"></pre></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving" x-text="saving ? 'Prüfe und aktiviere …' : 'Speichern'"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ stream form -->
+    <template x-if="modal === 'stream'">
+      <form class="modal wide" @submit.prevent="saveStream()">
+        <header><h2 x-text="form.id ? 'Stream bearbeiten' : 'Neuer Stream'"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <div class="grid2 tight">
+            <label>Eingehender Port<input type="number" min="1" max="65535" x-model="form.listen_port" required autofocus placeholder="5432"></label>
+            <label>Protokoll<select x-model="form.protocol"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="both">TCP + UDP</option></select></label>
+          </div>
+          <div class="field-label">Ziel-Server</div>
+          <div class="servers">
+            <div class="server-row head stream-cols"><span>Adresse (host:port)</span><span>Gewicht</span><span>Backup</span><span></span></div>
+            <template x-for="(s, i) in form.servers" :key="i">
+              <div class="server-row stream-cols">
+                <input x-model="s.address" placeholder="10.0.0.5:5432" required>
+                <input type="number" min="1" x-model="s.weight">
+                <input type="checkbox" x-model="s.backup">
+                <button type="button" class="btn ghost small" @click="form.servers.splice(i, 1)" x-show="form.servers.length > 1">×</button>
+              </div>
+            </template>
+            <button type="button" class="btn ghost small" @click="form.servers.push({ address: '', weight: 1, backup: false, max_fails: 3, fail_timeout: 10 })">+ Weiterer Server</button>
+          </div>
+          <div class="grid2 tight">
+            <label x-show="form.servers.length > 1">Lastverteilung
+              <select x-model="form.lb_method"><option value="round_robin">Reihum</option><option value="least_conn">Wenigste Verbindungen</option>
+                <option value="hash">Gleicher Client → gleicher Server</option><option value="random">Zufällig</option></select></label>
+            <label>Leerlauf-Timeout (s)<input type="number" min="1" x-model="form.proxy_timeout"></label>
+            <label>Zugriffsliste (nur IP-Regeln)
+              <select x-model="form.access_list_id"><option value="">Offen</option>
+                <template x-for="a in ipAcls()" :key="a.id"><option :value="String(a.id)" x-text="a.name" :selected="String(a.id) === form.access_list_id"></option></template></select></label>
+          </div>
+          <label class="check" x-show="form.protocol !== 'udp'"><input type="checkbox" x-model="form.health.enabled"> Aktiver TCP-Health-Check
+            <span class="hint" x-text="'alle ' + form.health.interval + ' s, Ausfall nach ' + form.health.fall + ' Fehlern'"></span></label>
+          <label>Kommentar<input x-model="form.comment" placeholder="z. B. PostgreSQL"></label>
+          <label class="check"><input type="checkbox" x-model="form.enabled"> Stream aktiv</label>
+          <div class="alert error" x-show="formError"><div x-text="formError" class="pre"></div><pre class="code small" x-show="nginxError" x-text="nginxError"></pre></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving" x-text="saving ? 'Prüfe und aktiviere …' : 'Speichern'"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ access list -->
+    <template x-if="modal === 'acl'">
+      <form class="modal wide" @submit.prevent="saveAcl()">
+        <header><h2 x-text="form.id ? 'Zugriffsliste bearbeiten' : 'Neue Zugriffsliste'"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Name<input x-model="form.name" required autofocus placeholder="z. B. Nur Büro-Netz"></label>
+          <div class="field-label">IP-Regeln <span class="hint">werden von oben nach unten geprüft</span></div>
+          <div class="servers">
+            <template x-for="(r, i) in form.rules" :key="i">
+              <div class="server-row acl-cols">
+                <select x-model="r.action"><option value="allow">Erlauben</option><option value="deny">Sperren</option></select>
+                <input x-model="r.address" placeholder="192.168.0.0/24 oder 203.0.113.7">
+                <button type="button" class="btn ghost small" @click="form.rules.splice(i, 1)">×</button>
+              </div>
+            </template>
+            <button type="button" class="btn ghost small" @click="form.rules.push({ action: 'allow', address: '' })">+ IP-Regel</button>
+          </div>
+          <label x-show="form.rules.length">Alle anderen IPs
+            <select x-model="form.default_action"><option value="deny">sperren</option><option value="allow">erlauben</option></select></label>
+
+          <div class="field-label">Benutzer (Basic Auth)</div>
+          <div class="servers">
+            <template x-for="(u, i) in form.users" :key="i">
+              <div class="server-row acl-cols">
+                <input x-model="u.username" placeholder="Benutzername" :readonly="u.existing">
+                <input type="password" x-model="u.password" :placeholder="u.existing ? 'unverändert' : 'Passwort'" autocomplete="new-password">
+                <button type="button" class="btn ghost small" @click="form.users.splice(i, 1)">×</button>
+              </div>
+            </template>
+            <button type="button" class="btn ghost small" @click="form.users.push({ username: '', password: '' })">+ Benutzer</button>
+          </div>
+          <label x-show="form.rules.length && form.users.length">Wenn IP-Regeln und Benutzer gesetzt sind
+            <select x-model="form.satisfy"><option value="all">beides nötig (IP erlaubt und Passwort)</option><option value="any">eins genügt (erlaubte IP oder Passwort)</option></select></label>
+          <label>Kommentar<input x-model="form.comment"></label>
+          <div class="alert error" x-show="formError"><div x-text="formError" class="pre"></div><pre class="code small" x-show="nginxError" x-text="nginxError"></pre></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving" x-text="saving ? 'Speichere …' : 'Speichern'"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ Let's Encrypt -->
+    <template x-if="modal === 'le'">
+      <form class="modal" @submit.prevent="saveLE()">
+        <header><h2>Let's-Encrypt-Zertifikat anfordern</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Domains
+            <div class="chips" @click="$refs.domainField.focus()">
+              <template x-for="(d, i) in form.domains" :key="d"><span class="chip"><span x-text="d"></span><button type="button" @click.stop="form.domains.splice(i, 1)">×</button></span></template>
+              <input x-ref="domainField" x-model="domainInput" @keydown="domainKey($event)" @blur="addDomains()" placeholder="example.com" autofocus>
+            </div>
+          </label>
+
+          <div class="field-label">Nachweis der Domain</div>
+          <div class="segmented">
+            <button type="button" :class="form.challenge === 'http' && 'active'" @click="form.challenge = 'http'">HTTP (Port 80)</button>
+            <button type="button" :class="form.challenge === 'dns' && 'active'" @click="form.challenge = 'dns'">DNS-API</button>
+          </div>
+          <template x-if="form.challenge === 'dns'">
+            <label>DNS-Zugang
+              <select x-model="form.dns_credential_id">
+                <option value="">– bitte wählen –</option>
+                <template x-for="d in dnsCreds" :key="d.id"><option :value="String(d.id)" x-text="d.name + ' (' + d.provider_label + ')'" :selected="String(d.id) === form.dns_credential_id"></option></template>
+              </select>
+              <span class="hint" x-show="!dnsCreds.length">Noch keine DNS-Zugänge – lege unter <a href="#certs" @click="close()">Zertifikate → DNS-Zugänge</a> einen an.</span>
+              <span class="hint" x-show="dnsCreds.length">Wildcards wie *.example.com sind möglich. Die Ausstellung dauert so lange wie die Wartezeit des Zugangs.</span>
+            </label>
+          </template>
+          <div class="alert error" x-show="form.challenge === 'http' && hasWildcard(form.domains)">Wildcard-Domains gehen nur mit der DNS-Challenge.</div>
+          <p class="hint" x-show="form.challenge === 'http'">Die Domains müssen per DNS auf diesen Server zeigen, und Port 80 muss aus dem Internet erreichbar sein.</p>
+          <label>E-Mail (optional)<input type="email" x-model="form.email" placeholder="admin@example.com"></label>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving">Anfordern</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ upload -->
+    <template x-if="modal === 'upload'">
+      <form class="modal" @submit.prevent="saveUpload()">
+        <header><h2>Eigenes Zertifikat hochladen</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Name<input x-model="form.name" placeholder="z. B. Firmen-Wildcard 2027" autofocus></label>
+          <label>Zertifikat inkl. Zwischenzertifikate (PEM)<input type="file" x-ref="certFile" accept=".pem,.crt,.cer"></label>
+          <label>Privater Schlüssel (PEM, ohne Passwort)<input type="file" x-ref="keyFile" accept=".pem,.key"></label>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving">Hochladen</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ user / password -->
+    <template x-if="modal === 'user'">
+      <form class="modal" @submit.prevent="saveUser()">
+        <header><h2>Neuer Benutzer</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Benutzername<input x-model="form.username" required autofocus autocomplete="off"></label>
+          <label>Passwort<input type="password" x-model="form.password" required minlength="10" autocomplete="new-password"><span class="hint">Mindestens 10 Zeichen.</span></label>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer><button type="button" class="btn ghost" @click="close()">Abbrechen</button><button class="btn primary" :disabled="saving">Anlegen</button></footer>
+      </form>
+    </template>
+    <template x-if="modal === 'password'">
+      <form class="modal" @submit.prevent="savePassword()">
+        <header><h2>Passwort ändern</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Aktuelles Passwort<input type="password" x-model="form.current_password" required autofocus autocomplete="current-password"></label>
+          <label>Neues Passwort<input type="password" x-model="form.new_password" required minlength="10" autocomplete="new-password"></label>
+          <label>Neues Passwort wiederholen<input type="password" x-model="form.new_password2" required autocomplete="new-password"></label>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer><button type="button" class="btn ghost" @click="close()">Abbrechen</button><button class="btn primary" :disabled="saving">Ändern</button></footer>
+      </form>
+    </template>
+
+
+    <!-- ------------------------------------------------ DNS credentials -->
+    <template x-if="modal === 'dns'">
+      <form class="modal" @submit.prevent="saveDns()">
+        <header><h2 x-text="form.id ? 'DNS-Zugang bearbeiten' : 'Neuer DNS-Zugang'"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>Name<input x-model="form.name" required autofocus placeholder="z. B. IONOS – meine Domains"></label>
+          <label>Anbieter
+            <select x-model="form.provider" @change="form.values = {}; form.isSet = {}">
+              <template x-for="p in dnsProviders" :key="p.id"><option :value="p.id" x-text="p.label" :selected="p.id === form.provider"></option></template>
+            </select>
+          </label>
+          <p class="hint" x-text="provider(form.provider).help"></p>
+          <template x-for="fld in provider(form.provider).fields" :key="form.provider + fld.key">
+            <label><span x-text="fld.label + (fld.required ? '' : ' (optional)')"></span>
+              <input :type="fld.secret ? 'password' : 'text'" x-model="form.values[fld.key]" autocomplete="off" spellcheck="false"
+                     :placeholder="fld.secret && form.isSet[fld.key] ? 'gespeichert – leer lassen, um nichts zu ändern' : (fld.default || '')"
+                     :required="fld.required && !fld.default && !(fld.secret && form.isSet[fld.key])">
+              <span class="hint" x-show="fld.hint" x-text="fld.hint"></span>
+            </label>
+          </template>
+          <label>Wartezeit nach dem Setzen des TXT-Eintrags (Sekunden)
+            <input type="number" min="5" max="3600" x-model="form.propagation_seconds" :placeholder="'Standard: ' + provider(form.provider).propagation">
+            <span class="hint">So lange wartet certbot, bis Let's Encrypt den Eintrag prüft. Erhöhen, wenn die Ausstellung mit „NXDOMAIN“ oder „incorrect TXT record“ scheitert.</span>
+          </label>
+          <p class="hint">Die Zugangsdaten werden verschlüsselt gespeichert und nie wieder angezeigt.</p>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving">Speichern</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ two-factor -->
+    <template x-if="modal === 'totp'">
+      <form class="modal" @submit.prevent="form.step === 'password' ? totpStart() : form.step === 'scan' ? totpEnable() : form.step === 'renew' ? totpRenew() : form.step === 'disable' ? totpDisable() : close()">
+        <header><h2 x-text="{ password: 'Zwei-Faktor-Anmeldung einrichten', scan: 'App verbinden', codes: 'Wiederherstellungscodes', renew: 'Neue Wiederherstellungscodes', disable: 'Zwei-Faktor-Anmeldung deaktivieren' }[form.step]"></h2>
+          <button type="button" class="x" @click="close()" x-show="form.step !== 'codes'">×</button></header>
+        <div class="body">
+          <template x-if="form.step === 'password'">
+            <label>Zur Bestätigung dein Passwort<input type="password" x-model="form.password" required autofocus autocomplete="current-password"></label>
+          </template>
+          <template x-if="form.step === 'scan'">
+            <div>
+              <p>Scanne den QR-Code mit deiner Authenticator-App und gib danach den angezeigten Code ein.</p>
+              <div class="qr"><img :src="form.qr" alt="QR-Code für die Authenticator-App" width="220" height="220"></div>
+              <details class="small"><summary>QR-Code lässt sich nicht scannen?</summary>
+                <p class="muted">Schlüssel manuell eingeben (zeitbasiert, 6 Stellen, 30 Sekunden):</p><code class="secret" x-text="form.secret.match(/.{1,4}/g).join(' ')"></code></details>
+              <label>Code aus der App<input x-model="form.code" autocomplete="one-time-code" inputmode="numeric" maxlength="7" placeholder="123456" class="code-input" required></label>
+            </div>
+          </template>
+          <template x-if="form.step === 'renew'">
+            <div>
+              <p class="muted">Die bisherigen Wiederherstellungscodes werden dabei ungültig.</p>
+              <label>Code aus der Authenticator-App<input x-model="form.code" autocomplete="one-time-code" inputmode="numeric" maxlength="7" class="code-input" required autofocus></label>
+            </div>
+          </template>
+          <template x-if="form.step === 'disable'">
+            <div>
+              <label>Passwort<input type="password" x-model="form.password" required autofocus autocomplete="current-password"></label>
+              <label>Code aus der App oder Wiederherstellungscode<input x-model="form.code" autocomplete="one-time-code" class="code-input" required></label>
+            </div>
+          </template>
+          <template x-if="form.step === 'codes'">
+            <div>
+              <div class="alert info">Bewahre diese Codes sicher auf, z. B. im Passwortmanager. Jeder Code funktioniert <strong>einmal</strong>, falls du keinen Zugriff auf die App hast. Sie werden nur jetzt angezeigt.</div>
+              <ol class="codes"><template x-for="c in form.codes" :key="c"><li><code x-text="c"></code></li></template></ol>
+              <div class="actions"><button type="button" class="btn" @click="copyCodes()">Kopieren</button><button type="button" class="btn" @click="downloadCodes()">Als Datei speichern</button></div>
+            </div>
+          </template>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()" x-show="form.step !== 'codes'">Abbrechen</button>
+          <button class="btn" :class="form.step === 'disable' ? 'danger-solid' : 'primary'" :disabled="saving"
+                  x-text="{ password: 'Weiter', scan: 'Aktivieren', codes: 'Ich habe die Codes gesichert', renew: 'Neue Codes erzeugen', disable: 'Deaktivieren' }[form.step]"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ view certificate -->
+    <template x-if="modal === 'certview' && certView">
+      <div class="modal wide">
+        <header><h2 x-text="certView.certificate.name"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <div class="alert" :class="certView.chain_ok ? 'ok' : 'error'">
+            <template x-if="certView.chain_ok"><span>Kette vollständig und gültig, Schlüssel passt zum Zertifikat.</span></template>
+            <template x-if="!certView.chain_ok"><ul class="plain"><template x-for="p in certView.problems"><li x-text="p"></li></template></ul></template>
+          </div>
+          <template x-for="(c, i) in certView.chain" :key="c.sha256">
+            <div class="certcard" :class="i > 0 && 'nested'">
+              <div class="row between gap">
+                <div><span class="tag" x-text="i === 0 ? 'Server-Zertifikat' : (c.self_signed ? 'Stammzertifikat' : 'Zwischenzertifikat')"></span>
+                  <strong x-text="c.subject.cn || c.subject.dn"></strong></div>
+                <span class="badge" :class="!c.valid_now ? 'bad' : (c.days_left < 14 ? 'warn' : 'ok')"
+                      x-text="!c.valid_now ? (c.days_left < 0 ? 'abgelaufen' : 'noch nicht gültig') : 'noch ' + c.days_left + ' Tage'"></span>
+              </div>
+              <dl class="kv small">
+                <template x-if="i === 0 && c.san_dns.length"><dt>Domains</dt></template>
+                <template x-if="i === 0 && c.san_dns.length"><dd x-text="c.san_dns.concat(c.san_ip).join(', ')"></dd></template>
+                <dt>Ausgestellt von</dt><dd x-text="c.issuer.cn + (c.issuer.o ? ' (' + c.issuer.o + ')' : '')"></dd>
+                <dt>Gültig</dt><dd x-text="certDate(c.not_before) + ' bis ' + certDate(c.not_after)"></dd>
+                <dt>Schlüssel</dt><dd x-text="c.key + ', Signatur ' + c.signature"></dd>
+                <template x-if="c.usages.length"><dt>Verwendung</dt></template>
+                <template x-if="c.usages.length"><dd x-text="c.usages.join(', ')"></dd></template>
+                <dt>Seriennummer</dt><dd><code x-text="c.serial"></code></dd>
+                <dt>SHA-256</dt><dd><code class="fp" x-text="c.sha256"></code></dd>
+                <dt>SHA-1</dt><dd><code class="fp" x-text="c.sha1"></code></dd>
+                <template x-if="c.ocsp.length"><dt>OCSP</dt></template>
+                <template x-if="c.ocsp.length"><dd x-text="c.ocsp.join(', ')"></dd></template>
+              </dl>
+            </div>
+          </template>
+          <details class="small"><summary>Zertifikat als PEM anzeigen</summary><pre class="code" x-text="certView.pem"></pre></details>
+        </div>
+        <footer>
+          <button class="btn ghost" @click="copyText(certView.pem, 'Zertifikat kopiert')">PEM kopieren</button>
+          <button class="btn" @click="const c = certView.certificate; close(); openExport(c)">Exportieren …</button>
+          <button class="btn primary" @click="close()">Schließen</button>
+        </footer>
+      </div>
+    </template>
+
+    <!-- ------------------------------------------------ export certificate -->
+    <template x-if="modal === 'export'">
+      <form class="modal" @submit.prevent="doExport()">
+        <header><h2 x-text="'Exportieren: ' + form.cert.name"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <div class="radio-list">
+            <template x-for="f in exportFormats" :key="f.id">
+              <label class="radio" :class="form.format === f.id && 'active'">
+                <input type="radio" name="fmt" :value="f.id" x-model="form.format">
+                <span x-text="f.label"></span><span class="tag key" x-show="f.has_key">mit Schlüssel</span>
+              </label>
+            </template>
+          </div>
+          <template x-if="form.format === 'pfx'">
+            <div class="grid2 tight">
+              <label>PFX-Passwort<input type="password" x-model="form.pfx_password" required minlength="4" autocomplete="new-password"></label>
+              <label>PFX-Passwort wiederholen<input type="password" x-model="form.pfx_password2" required autocomplete="new-password"></label>
+            </div>
+          </template>
+          <label class="check" x-show="form.format === 'pfx'"><input type="checkbox" x-model="form.legacy"> Kompatibel mit älteren Systemen (3DES)
+            <span class="hint">Nur nötig für Windows Server 2016 / Windows 10 vor 1709 und ältere Java-Versionen, die AES-verschlüsselte PFX-Dateien nicht importieren können.</span></label>
+          <template x-if="exportNeedsKey()">
+            <div class="alert warn">
+              <strong>Der private Schlüssel ist enthalten.</strong> Wer ihn hat, kann sich als deine Domain ausgeben – bitte sicher aufbewahren und nur verschlüsselt weitergeben.
+              <label>Zur Bestätigung dein Proxavium-Passwort<input type="password" x-model="form.password" required autocomplete="current-password"></label>
+              <label x-show="twofa.enabled">2FA-Code<input x-model="form.totp" autocomplete="one-time-code" class="code-input" :required="twofa.enabled"></label>
+            </div>
+          </template>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Schließen</button>
+          <button class="btn primary" :disabled="saving">Herunterladen</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ CrowdSec connection -->
+    <template x-if="modal === 'crowdsec'">
+      <form class="modal" @submit.prevent="saveCsConfig()">
+        <header><h2>Verbindung zur CrowdSec-LAPI</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <label>LAPI-Adresse<input x-model="form.url" placeholder="http://192.168.1.1:8080" required autofocus spellcheck="false"></label>
+          <label>Machine-Name<input x-model="form.machine" required spellcheck="false">
+            <span class="hint">Am besten ein eigener Zugang nur für die GUI, damit du in der LAPI siehst, was von wem kommt.</span></label>
+          <label>Passwort<input type="password" x-model="form.password" :placeholder="form.password_set ? 'gespeichert – leer lassen, um nichts zu ändern' : ''" :required="!form.password_set" autocomplete="new-password"></label>
+          <label class="check" x-show="form.url.startsWith('https')"><input type="checkbox" x-model="form.verify_tls"> TLS-Zertifikat der LAPI prüfen
+            <span class="hint">Nur abschalten, wenn die LAPI ein selbst signiertes Zertifikat nutzt.</span></label>
+          <pre class="code small">cscli machines add proxavium-gui --password '…' -f /dev/null</pre>
+          <div class="alert error pre" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Schließen</button>
+          <button class="btn primary" :disabled="saving" x-text="saving ? 'Verbinde …' : 'Speichern und testen'"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ DNSSEC details -->
+    <template x-if="modal === 'dnssec' && ds.detail">
+      <div class="modal wide">
+        <header><h2 x-text="'DNSSEC: ' + (ds.detail.zone || ds.detail.domains[0])"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <p><span class="badge" :class="dsBadge(ds.detail.overall, ds.detail.expiring).cls" x-text="dsBadge(ds.detail.overall, ds.detail.expiring).text"></span>
+            <span class="muted" x-text="ds.detail.zone ? 'Zone' : 'Hostname'"></span></p>
+          <p x-show="ds.detail.message" x-text="ds.detail.message"></p>
+          <p class="small muted" x-text="'Hostnamen in dieser Zone: ' + ds.detail.domains.join(', ')"></p>
+          <template x-for="(res, rid) in ds.detail.per_resolver" :key="rid">
+            <div class="certcard">
+              <div class="row between gap"><strong x-text="ds.state.active[rid] || rid"></strong>
+                <span class="badge" :class="dsBadge(res.status, res.expiring).cls" x-text="dsBadge(res.status, res.expiring).text"></span></div>
+              <dl class="kv small">
+                <template x-if="res.message"><dt>Hinweis</dt></template><template x-if="res.message"><dd x-text="res.message"></dd></template>
+                <template x-if="(res.ede || []).length"><dt>Grund laut Resolver</dt></template>
+                <template x-if="(res.ede || []).length"><dd x-text="res.ede.map(e => e.text + ' (EDE ' + e.code + ')' + (e.extra ? ': ' + e.extra : '')).join('; ')"></dd></template>
+                <template x-if="res.algorithm"><dt>Algorithmus</dt></template><template x-if="res.algorithm"><dd x-text="res.algorithm"></dd></template>
+                <template x-if="res.sig_expires"><dt>Signatur gültig</dt></template>
+                <template x-if="res.sig_expires"><dd x-text="certDate(res.sig_inception) + ' bis ' + certDate(res.sig_expires)"></dd></template>
+                <template x-if="res.ds != null"><dt>DS beim Registrar</dt></template><template x-if="res.ds != null"><dd x-text="res.ds ? 'vorhanden' : 'nicht vorhanden'"></dd></template>
+                <template x-if="res.dnskey != null"><dt>DNSKEY in der Zone</dt></template><template x-if="res.dnskey != null"><dd x-text="res.dnskey ? 'vorhanden' : 'nicht vorhanden'"></dd></template>
+              </dl>
+            </div>
+          </template>
+          <p class="hint" x-show="ds.detail.zone">Tiefergehende Analyse: <a :href="'https://dnsviz.net/d/' + ds.detail.zone + '/analyze/'" target="_blank" rel="noopener">DNSViz</a></p>
+        </div>
+        <footer><button class="btn primary" @click="close()">Schließen</button></footer>
+      </div>
+    </template>
+
+    <!-- ------------------------------------------------ host check details -->
+    <template x-if="modal === 'hostcheck' && ds.hostDetail">
+      <div class="modal wide">
+        <header><h2 x-text="'Prüfung: ' + ds.hostDetail.domain"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <p class="muted small" x-show="ds.hostDetail.zone">Zone <code x-text="ds.hostDetail.zone"></code> –
+            <a href="#" @click.prevent="ds.detail = dsFor(ds.hostDetail.domain); ds.detail && open('dnssec', {})">DNSSEC-Details</a></p>
+          <template x-for="k in ['address', 'caa', 'dane', 'tls']" :key="k">
+            <div class="certcard">
+              <div class="row between gap"><strong x-text="kindName(k)"></strong>
+                <span class="badge" :class="statusBadge(ds.hostDetail[k].status).cls" x-text="statusBadge(ds.hostDetail[k].status).text"></span></div>
+              <p class="small" style="margin:6px 0 0" :class="isProblem(ds.hostDetail[k].status) ? 'text-bad' : ''" x-text="ds.hostDetail[k].message"></p>
+              <dl class="kv small" x-show="k === 'address' && (ds.hostDetail.address.addresses || []).length">
+                <dt>Adressen</dt><dd x-text="(ds.hostDetail.address.addresses || []).join(', ')"></dd></dl>
+              <dl class="kv small" x-show="k === 'caa' && (ds.hostDetail.caa.records || []).length">
+                <dt>Einträge</dt><dd><template x-for="rec in ds.hostDetail.caa.records || []"><div><code x-text="rec.flags + ' ' + rec.tag + ' &quot;' + rec.value + '&quot;'"></code></div></template></dd></dl>
+              <dl class="kv small" x-show="k === 'dane' && (ds.hostDetail.dane.records || []).length">
+                <dt>TLSA</dt><dd><template x-for="rec in ds.hostDetail.dane.records || []"><div><code x-text="rec"></code></div></template></dd></dl>
+              <dl class="kv small" x-show="k === 'tls' && Object.keys(ds.hostDetail.tls.per_address || {}).length">
+                <dt>Je Adresse</dt><dd><template x-for="(pa, addr) in ds.hostDetail.tls.per_address || {}" :key="addr">
+                  <div><code x-text="addr"></code> <span class="badge" :class="statusBadge(pa.status).cls" x-text="statusBadge(pa.status).text"></span>
+                    <span class="muted" x-show="pa.served" x-text="pa.served && (pa.served.subject || (pa.served.sans || [])[0])"></span>
+                    <span class="muted" x-show="pa.error" x-text="pa.error"></span></div></template></dd></dl>
+              <dl class="kv small" x-show="k === 'tls' && ds.hostDetail.tls.served">
+                <dt>Ausgeliefert</dt><dd x-text="ds.hostDetail.tls.served && ((ds.hostDetail.tls.served.subject || '–') + ' · ' + (ds.hostDetail.tls.served.sans || []).join(', '))"></dd>
+                <dt>Aussteller</dt><dd x-text="ds.hostDetail.tls.served && ds.hostDetail.tls.served.issuer"></dd>
+                <dt>Gültig bis</dt><dd x-text="ds.hostDetail.tls.served && certDate(ds.hostDetail.tls.served.not_after)"></dd>
+                <dt>Fingerabdruck</dt><dd><code class="small" x-text="ds.hostDetail.tls.served && ds.hostDetail.tls.served.fingerprint"></code></dd></dl>
+            </div>
+          </template>
+        </div>
+        <footer><button class="btn primary" @click="close()">Schließen</button></footer>
+      </div>
+    </template>
+
+    <!-- ------------------------------------------------ API keys -->
+    <template x-if="modal === 'apikey'">
+      <form class="modal" @submit.prevent="saveKey()">
+        <header><h2>Neuer API-Schlüssel</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <template x-if="!form.key">
+            <div>
+              <label>Name<input x-model="form.name" required placeholder="z. B. n8n, Monitoring"></label>
+              <div class="grid2">
+                <label>Berechtigung<select x-model="form.scope"><option value="read">nur lesen</option><option value="write">lesen und schreiben</option></select></label>
+                <label>Gültig (Tage)<input type="number" min="1" max="3650" x-model.number="form.expires_days" placeholder="leer = unbegrenzt"></label>
+              </div>
+              <div class="alert error pre" x-show="formError" x-text="formError"></div>
+            </div>
+          </template>
+          <template x-if="form.key">
+            <div>
+              <p>Der Schlüssel wird nur <strong>dieses eine Mal</strong> angezeigt. Jetzt kopieren und sicher ablegen.</p>
+              <pre class="code" x-text="form.key"></pre>
+              <div class="row gap"><button type="button" class="btn" @click="copyText(form.key)">Kopieren</button></div>
+              <p class="hint">Verwendung: <code>curl -H "Authorization: Bearer …" http://…:81/api/hosts</code> – ohne Cookie und ohne CSRF-Header.</p>
+            </div>
+          </template>
+        </div>
+        <footer>
+          <template x-if="!form.key"><button type="button" class="btn ghost" @click="close()">Abbrechen</button></template>
+          <template x-if="!form.key"><button class="btn primary" :disabled="saving">Anlegen</button></template>
+          <template x-if="form.key"><button type="button" class="btn primary" @click="close()">Fertig</button></template>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ notification channel -->
+    <template x-if="modal === 'channel'">
+      <form class="modal" @submit.prevent="saveChannel()">
+        <header><h2 x-text="form.id ? 'Kanal bearbeiten' : 'Neuer Kanal'"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <div class="grid2">
+            <label>Art<select x-model="form.type" :disabled="!!form.id">
+              <template x-for="(label, t) in notifyTypes" :key="t"><option :value="t" x-text="label"></option></template></select></label>
+            <label>Name<input x-model="form.name" required placeholder="z. B. Admin-Mail"></label>
+          </div>
+          <template x-if="form.type === 'email'">
+            <div>
+              <div class="grid2">
+                <label>SMTP-Server<input x-model="form.config.host" required placeholder="mail.example.org" spellcheck="false"></label>
+                <label>Port<input type="number" x-model.number="form.config.port" placeholder="587"></label>
+                <label>Verschlüsselung<select x-model="form.config.security"><option value="starttls">STARTTLS (587)</option><option value="tls">TLS/SSL (465)</option><option value="none">keine (nur intern)</option></select></label>
+                <label>Benutzername<input x-model="form.config.username" autocomplete="off" spellcheck="false"></label>
+                <label>Passwort<input type="password" x-model="form.secrets.password" :placeholder="form.secret_set.password ? 'gespeichert – leer lassen, um nichts zu ändern' : ''" autocomplete="new-password"></label>
+                <label>Absender<input x-model="form.config.sender" placeholder="proxavium@example.org"></label>
+              </div>
+              <label>Empfänger<input x-model="form.config.recipients" required placeholder="admin@example.org, zweiter@example.org"></label>
+            </div>
+          </template>
+          <template x-if="form.type === 'webhook'">
+            <div>
+              <label>Adresse<input x-model="form.config.url" required placeholder="https://n8n.example.org/webhook/proxavium" spellcheck="false"></label>
+              <label>Bearer-Token (optional)<input type="password" x-model="form.secrets.token" :placeholder="form.secret_set.token ? 'gespeichert' : ''" autocomplete="new-password"></label>
+              <pre class="code small">POST application/json
+{"source":"proxavium","event":"tls","subject":"cs1.example.org","status":"mismatch",
+ "previous":"ok","problem":true,"message":"…","title":"…","time":"…"}</pre>
+            </div>
+          </template>
+          <template x-if="form.type === 'ntfy'">
+            <div class="grid2">
+              <label>Server<input x-model="form.config.url" required placeholder="https://ntfy.sh" spellcheck="false"></label>
+              <label>Topic<input x-model="form.config.topic" required placeholder="proxavium" spellcheck="false"></label>
+              <label>Zugriffstoken (optional)<input type="password" x-model="form.secrets.token" :placeholder="form.secret_set.token ? 'gespeichert' : ''" autocomplete="new-password"></label>
+            </div>
+          </template>
+          <template x-if="form.type === 'gotify'">
+            <div class="grid2">
+              <label>Server<input x-model="form.config.url" required placeholder="https://gotify.example.org" spellcheck="false"></label>
+              <label>App-Token<input type="password" x-model="form.secrets.token" :placeholder="form.secret_set.token ? 'gespeichert – leer lassen, um nichts zu ändern' : ''" :required="!form.secret_set.token" autocomplete="new-password"></label>
+            </div>
+          </template>
+          <template x-if="form.type === 'discord'">
+            <label>Webhook-Adresse<input type="password" x-model="form.secrets.url" :placeholder="form.secret_set.url ? 'gespeichert – leer lassen, um nichts zu ändern' : 'https://discord.com/api/webhooks/…'" :required="!form.secret_set.url" autocomplete="new-password" spellcheck="false">
+              <span class="hint">Discord: Kanal → Integrationen → Webhooks. Die Adresse enthält das Geheimnis und wird verschlüsselt gespeichert.</span></label>
+          </template>
+          <template x-if="form.type === 'telegram'">
+            <div class="grid2">
+              <label>Bot-Token<input type="password" x-model="form.secrets.bot_token" :placeholder="form.secret_set.bot_token ? 'gespeichert – leer lassen, um nichts zu ändern' : '123456:ABC…'" :required="!form.secret_set.bot_token" autocomplete="new-password"></label>
+              <label>Chat-ID<input x-model="form.config.chat_id" required placeholder="-1001234567890" spellcheck="false">
+                <span class="hint">Bot per @BotFather anlegen, dem Chat hinzufügen; die ID liefert z. B. @userinfobot.</span></label>
+            </div>
+          </template>
+          <div class="field-label">Meldungen für</div>
+          <div class="row gap wrap">
+            <template x-for="(label, k) in notifyKinds" :key="k">
+              <label class="check inline-check"><input type="checkbox" :value="k" x-model="form.kinds"> <span x-text="label"></span></label>
+            </template>
+          </div>
+          <label class="check" style="margin-top:10px"><input type="checkbox" x-model="form.enabled"> Kanal aktiv</label>
+          <div class="alert error pre" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button class="btn primary" :disabled="saving" x-text="saving ? 'Speichere …' : 'Speichern'"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ text viewer -->
+    <template x-if="modal === 'viewer'">
+      <div class="modal wide viewer">
+        <header><h2 x-text="viewer.title"></h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body"><pre class="code tall" x-text="viewer.content"></pre></div>
+        <footer>
+          <button class="btn ghost" x-show="viewer.source" @click="refreshViewer()">Aktualisieren</button>
+          <button class="btn primary" @click="close()">Schließen</button>
+        </footer>
+      </div>
+    </template>
+  </div>
+</div>
+</template>
+
+<div class="toasts">
+  <template x-for="t in toasts" :key="t.id"><div class="toast" :class="t.type" x-text="t.text"></div></template>
+</div>
+</body>
+</html>

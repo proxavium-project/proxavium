@@ -1,0 +1,33 @@
+# Official nginx image (stable) - ships the stream, SSL and HTTP/2 modules
+FROM nginx:stable
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH=/opt/venv/bin:$PATH \
+    PROXAVIUM_DATA_DIR=/data \
+    PROXAVIUM_ADMIN_PORT=81
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends python3 python3-venv tini ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -f /etc/nginx/conf.d/default.conf
+
+COPY requirements.txt /tmp/requirements.txt
+RUN python3 -m venv /opt/venv \
+ && /opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt \
+ && rm /tmp/requirements.txt
+
+WORKDIR /app
+COPY app ./app
+COPY docker/entrypoint.sh /entrypoint.sh
+# Make executable and strip Windows line endings - both are easily lost when copying
+RUN sed -i 's/\r$//' /entrypoint.sh && chmod 755 /entrypoint.sh
+
+VOLUME /data
+EXPOSE 80 443 81
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
+  CMD python3 -c "import os,urllib.request; urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"PROXAVIUM_ADMIN_PORT\",\"81\")}/api/auth/state', timeout=4)" || exit 1
+
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/bin/tini", "--", "/entrypoint.sh"]

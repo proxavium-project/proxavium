@@ -1,0 +1,84 @@
+# Template: copy to docker-compose.yml and adjust (paths, ports, profiles).
+services:
+  proxavium:
+    build: .
+    image: proxavium:latest
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"    # HTTP/3 (QUIC) - only needed if you enable HTTP/3 for hosts
+      # Web GUI: by default reachable only on the server itself. Set PROXAVIUM_ADMIN_BIND
+      # in .env to the LAN IP of the server (e.g. 192.168.1.10).
+      - "${PROXAVIUM_ADMIN_BIND:-127.0.0.1}:81:81"
+      # TCP/UDP streams: expose the ports you create in the GUI here, e.g.
+      # - "5432:5432"
+      # - "1883:1883"
+      # - "53:53/udp"
+    environment:
+      PROXAVIUM_DATABASE_URL: postgresql+psycopg://proxavium:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD in .env setzen}@db:5432/proxavium
+      # Optional: create the first admin automatically (otherwise setup in the browser)
+      PROXAVIUM_ADMIN_USER: ${PROXAVIUM_ADMIN_USER:-}
+      PROXAVIUM_ADMIN_PASSWORD: ${PROXAVIUM_ADMIN_PASSWORD:-}
+      # true once the GUI is only accessed via HTTPS
+      PROXAVIUM_SECURE_COOKIES: ${PROXAVIUM_SECURE_COOKIES:-false}
+      # Key for stored secrets (DNS API keys, 2FA). Empty = /data/secret.key
+      PROXAVIUM_SECRET_KEY: ${PROXAVIUM_SECRET_KEY:-}
+      # Seconds nginx has to confirm a reload (rollback afterwards)
+      PROXAVIUM_RELOAD_TIMEOUT: ${PROXAVIUM_RELOAD_TIMEOUT:-15}
+    volumes:
+      - proxavium-data:/data
+      - proxavium-logs:/data/logs     # separate volume so CrowdSec sees only the logs
+      # Bind mount instead of volumes (no chown needed, see README) - replaces both lines above:
+      # - ./data/proxavium:/data
+    # Alternative for many stream ports and real client IPs:
+    # network_mode: host   (then remove "ports:" and adjust the DB address)
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: proxavium
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD in .env setzen}
+      POSTGRES_DB: proxavium
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      # Bind mount instead of a volume:
+      # - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U proxavium -d proxavium"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # CrowdSec log processor (optional): reads the nginx logs and reports attacks to your
+  # central LAPI (e.g. on OPNsense). Blocking is done there by the firewall bouncer.
+  # Enable with COMPOSE_PROFILES=crowdsec in .env - see README.
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    profiles: ["crowdsec"]
+    restart: unless-stopped
+    environment:
+      DISABLE_LOCAL_API: "true"
+      LOCAL_API_URL: ${CROWDSEC_LAPI_URL:-}
+      AGENT_USERNAME: ${CROWDSEC_AGENT_USER:-}
+      AGENT_PASSWORD: ${CROWDSEC_AGENT_PASSWORD:-}
+      COLLECTIONS: crowdsecurity/nginx
+      TZ: ${TZ:-Europe/Berlin}
+    volumes:
+      - proxavium-logs:/var/log/proxavium:ro
+      # with a bind mount instead:
+      # - ./data/proxavium/logs:/var/log/proxavium:ro
+      - ./docker/crowdsec/acquis.d:/etc/crowdsec/acquis.d:ro
+      - crowdsec-config:/etc/crowdsec
+      - crowdsec-data:/var/lib/crowdsec/data
+
+volumes:
+  proxavium-data:
+  proxavium-logs:
+  db-data:
+  crowdsec-config:
+  crowdsec-data:

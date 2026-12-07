@@ -1,0 +1,142 @@
+# Host #{{ h.id }}: {{ h.domains | join(", ") }}{% if h.comment %} – {{ h.comment | replace("\n", " ") }}{% endif %}
+
+{% macro access(acl) %}
+{% if acl %}
+{% if acl.rules and acl.users %}
+    satisfy {{ acl.satisfy }};
+{% endif %}
+{% for r in acl.rules %}
+    {{ r.action }} {{ r.address }};
+{% endfor %}
+{% if acl.rules and acl.default_action == "deny" %}
+    deny all;
+{% endif %}
+{% if acl.users %}
+    auth_basic "{{ acl.realm }}";
+    auth_basic_user_file htpasswd/acl-{{ acl.id }};
+{% endif %}
+{% endif %}
+{% endmacro %}
+
+{% macro body() %}
+    access_log {{ log_dir }}/host-{{ h.id }}.access.log proxavium;
+    error_log {{ log_dir }}/host-{{ h.id }}.error.log warn;
+{% if h.kind == "proxy" %}
+    client_max_body_size {{ h.client_max_body_size }};
+{{ access(acl) }}
+    location / {
+        proxy_pass {{ h.upstream_scheme }}://proxavium_host_{{ h.id }};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $host;
+{% if h.websockets %}
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $connection_upgrade;
+{% else %}
+        proxy_set_header Connection "";
+{% endif %}
+        proxy_connect_timeout 10s;
+        proxy_read_timeout {{ h.read_timeout }}s;
+        proxy_send_timeout {{ h.read_timeout }}s;
+        proxy_next_upstream error timeout http_502 http_503 http_504;
+{% if h.upstream_scheme == "https" %}
+        proxy_ssl_server_name on;
+        proxy_ssl_name $host;
+{% endif %}
+    }
+{% else %}
+{{ access(acl) }}
+    location / {
+        return {{ h.redirect_code }} {{ h.redirect_target }}{% if h.preserve_path %}$request_uri{% endif %};
+    }
+{% endif %}
+{% if h.custom_config %}
+
+    # --- custom configuration ---
+{{ h.custom_config | indent(4, true) }}
+{% endif %}
+{% endmacro %}
+
+{% if h.kind == "proxy" %}
+upstream proxavium_host_{{ h.id }} {
+{% if h.lb_method == "least_conn" %}
+    least_conn;
+{% elif h.lb_method == "ip_hash" %}
+    ip_hash;
+{% elif h.lb_method == "random" %}
+    random two least_conn;
+{% endif %}
+{% for s in servers %}
+    server {{ s.address }} weight={{ s.weight }} max_fails={{ s.max_fails }} fail_timeout={{ s.fail_timeout }}s{% if s.backup %} backup{% endif %}{% if s.down %} down{% endif %};{% if s.down %}  # Health-Check: nicht erreichbar{% endif %}
+
+{% endfor %}
+    keepalive 32;
+}
+
+{% endif %}
+server {
+    listen {{ http_port }};
+{% if ipv6 %}
+    listen [::]:{{ http_port }};
+{% endif %}
+    server_name {{ h.domains | join(" ") }};
+
+    location ^~ /.well-known/acme-challenge/ {
+        root {{ acme_webroot }};
+        default_type text/plain;
+        try_files $uri =404;
+    }
+{% if ssl and h.force_https %}
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+    access_log {{ log_dir }}/host-{{ h.id }}.access.log proxavium;
+{% else %}
+
+{{ body() }}
+{% endif %}
+}
+{% if ssl %}
+
+server {
+{% if http2_mode == "directive" %}
+    listen {{ https_port }} ssl;
+{% if ipv6 %}
+    listen [::]:{{ https_port }} ssl;
+{% endif %}
+{% if h.http2 %}
+    http2 on;
+{% endif %}
+{% else %}
+    {# nginx < 1.25.1: HTTP/2 applies per port to all hosts, therefore always on #}
+    listen {{ https_port }} ssl http2;
+{% if ipv6 %}
+    listen [::]:{{ https_port }} ssl http2;
+{% endif %}
+{% endif %}
+{% if http3 %}
+    listen {{ https_port }} quic;
+{% if ipv6 %}
+    listen [::]:{{ https_port }} quic;
+{% endif %}
+    http3 on;
+{% endif %}
+    server_name {{ h.domains | join(" ") }};
+
+    ssl_certificate {{ ssl.cert }};
+    ssl_certificate_key {{ ssl.key }};
+{% if h.hsts %}
+    add_header Strict-Transport-Security "max-age=63072000; includeSubDomains" always;
+{% endif %}
+{% if http3 %}
+    # This header tells browsers that HTTP/3 is available on UDP {{ https_port }}
+    add_header Alt-Svc 'h3=":{{ https_port }}"; ma=86400' always;
+{% endif %}
+
+{{ body() }}
+}
+{% endif %}

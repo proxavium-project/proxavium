@@ -1,0 +1,40 @@
+# Stream #{{ s.id }}: Port {{ s.listen_port }}/{{ s.protocol }}{% if s.comment %} – {{ s.comment | replace("\n", " ") }}{% endif %}
+
+upstream proxavium_stream_{{ s.id }} {
+{% if s.lb_method == "least_conn" %}
+    least_conn;
+{% elif s.lb_method == "hash" %}
+    hash $remote_addr consistent;
+{% elif s.lb_method == "random" %}
+    random two least_conn;
+{% endif %}
+{% for u in servers %}
+    server {{ u.address }} weight={{ u.weight }} max_fails={{ u.max_fails }} fail_timeout={{ u.fail_timeout }}s{% if u.backup %} backup{% endif %}{% if u.down %} down{% endif %};
+{% endfor %}
+}
+
+server {
+{% if s.protocol in ("tcp", "both") %}
+    listen {{ s.listen_port }};
+{% if ipv6 %}
+    listen [::]:{{ s.listen_port }};
+{% endif %}
+{% endif %}
+{% if s.protocol in ("udp", "both") %}
+    listen {{ s.listen_port }} udp;
+{% if ipv6 %}
+    listen [::]:{{ s.listen_port }} udp;
+{% endif %}
+{% endif %}
+    proxy_pass proxavium_stream_{{ s.id }};
+    proxy_connect_timeout 10s;
+    proxy_timeout {{ s.proxy_timeout }}s;
+{% if acl and acl.rules %}
+{% for r in acl.rules %}
+    {{ r.action }} {{ r.address }};
+{% endfor %}
+{% if acl.default_action == "deny" %}
+    deny all;
+{% endif %}
+{% endif %}
+}
