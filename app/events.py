@@ -57,7 +57,12 @@ def record(db: Session, kind: str, subject: str, status: str, message: str = "")
 
 
 def migrate_status(db: Session) -> int:
-    """One-time: populate check_status from the existing history (installations that predate the table)."""
+    """One-time: populate check_status from the existing history (installations that predate the table).
+    Also renames the former German subject of nginx configuration events to the neutral key."""
+    from sqlalchemy import update
+    for model in (CheckStatus, CheckEvent):
+        db.execute(update(model).where(model.kind == "nginx", model.subject == "Konfiguration")
+                   .values(subject="nginx.conf"))
     if db.scalar(select(CheckStatus.kind).limit(1)) is not None:
         return 0
     n = 0

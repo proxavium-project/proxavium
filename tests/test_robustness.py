@@ -1,5 +1,7 @@
 import os
 import subprocess
+import threading
+import time
 
 import pytest
 
@@ -95,8 +97,6 @@ def test_failed_restore_is_reported_honestly_and_retried(db, monkeypatch, clean_
 
 
 def test_concurrent_retries_run_only_once(db, monkeypatch, clean_pending):
-    import threading
-    import time
     db.commit()
     calls = []
     real_apply = nginx.apply
@@ -157,7 +157,6 @@ def test_retry_delay_never_overflows(attempts, expected):
 
 
 def test_mark_pending_after_very_long_outage(clean_pending):
-    import time
     nginx.pending["attempts"] = 5000                      # outage lasting days
     nginx.mark_pending("Health-Check: x ausgefallen", "DNS weg")
     assert nginx.pending["attempts"] == 5001
@@ -167,8 +166,6 @@ def test_mark_pending_after_very_long_outage(clean_pending):
 def test_manual_apply_does_not_swallow_concurrent_pending_change(db, monkeypatch, clean_pending):
     """"Re-apply" in the GUI must not clear a pending flag that a background thread sets
     in the meantime."""
-    import threading
-    import time
 
     from app import main
     from app.db import User
@@ -194,8 +191,6 @@ def test_manual_apply_does_not_swallow_concurrent_pending_change(db, monkeypatch
 def test_certbot_runs_are_serialized(db, tmp_path, monkeypatch):
     """Two certificates requested at once: only one certbot may run at a time, otherwise
     "Another instance of Certbot is already running"."""
-    import threading
-    import time
 
     from app import certs, nginx
     from app.db import Certificate
@@ -232,3 +227,28 @@ Saving debug log to /tmp/x/log
 Another instance of Certbot is already running.
 Ask for help or search for solutions at https://community.letsencrypt.org. See the logfile."""
     assert _summarize_certbot(out) == "Another instance of Certbot is already running."
+
+
+def test_failed_reload_waits_for_late_bind_errors(tmp_path, monkeypatch):
+    """nginx logs a failed bind() five times over ~2.5 s. _wait_reload must return only after the
+    last line, otherwise the rollback that follows reads these lines as its own failure."""
+    log = tmp_path / "error.log"
+    log.write_text("")
+    monkeypatch.setattr(nginx, "_error_log", lambda: log)
+    line = '2026/01/01 [emerg] 1#1: bind() to 0.0.0.0:1883 failed (98: Address already in use)\n'
+
+    def writer():
+        for i in range(4):
+            with open(log, "a") as f:
+                f.write(line)
+            time.sleep(0.3)
+        with open(log, "a") as f:
+            f.write("2026/01/01 [emerg] 1#1: still could not bind()\n")
+
+    t = threading.Thread(target=writer)
+    t.start()
+    err = nginx._wait_reload(os.getpid(), set(), 0, timeout=5)
+    t.join()
+    assert "1883" in err and err.count("1883") == 1               # de-duplicated
+    assert nginx._log_size() == log.stat().st_size                 # nothing written after returning
+    assert "still could not bind()" in err

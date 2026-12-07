@@ -131,7 +131,7 @@ def render(db: Session) -> dict[str, str]:
         if not a:
             return None
         return dict(id=a.id, satisfy=a.satisfy, default_action=a.default_action,
-                    rules=a.rules, users=a.users, realm=re.sub(r'["\\]', "", a.name) or "Geschützt")
+                    rules=a.rules, users=a.users, realm=re.sub(r'["\\]', "", a.name) or _("Geschützt"))
 
     certificates = {c.id: c for c in db.scalars(select(Certificate))}
 
@@ -275,7 +275,7 @@ def _wait_reload(master: int, before: set[int], offset: int, timeout: float = RE
             chunk = ""
         bad = [l for l in chunk.splitlines() if "[emerg]" in l or "[alert]" in l]
         if bad:
-            return "\n".join(bad)
+            return _settle_errors(offset, chunk)
         if _workers(master) - before and _old_workers_done(before):
             time.sleep(0.02)  # closing the listen sockets follows the rename immediately
             return ""
@@ -288,6 +288,26 @@ def _wait_reload(master: int, before: set[int], offset: int, timeout: float = RE
         return _("nginx-Hauptprozess ist während des Neuladens verschwunden")
     return _("nginx hat die neue Konfiguration nicht innerhalb von {timeout} s übernommen "
              "(keine neuen Worker-Prozesse gestartet). Ist der Container überlastet oder hängt nginx?", timeout=f"{timeout:.0f}")
+
+
+def _settle_errors(offset: int, chunk: str, quiet: float = 0.8, limit: float = 6.0) -> str:
+    """A failed reload is not over at its first error line: for an occupied port nginx retries
+    bind() five times at 500 ms intervals and logs each attempt. Wait until the error log stays
+    quiet, so that the next reload (typically the rollback) does not pick up these late lines as its
+    own errors. Returns the error lines of this attempt, de-duplicated."""
+    size, quiet_since, deadline = len(chunk), time.time(), time.time() + limit
+    while "still could not bind()" not in chunk and time.time() - quiet_since < quiet and time.time() < deadline:
+        time.sleep(0.1)
+        try:
+            with open(_error_log(), "rb") as f:
+                f.seek(offset)
+                chunk = f.read().decode(errors="replace")
+        except OSError:
+            break
+        if len(chunk) != size:
+            size, quiet_since = len(chunk), time.time()
+    bad = [l for l in chunk.splitlines() if "[emerg]" in l or "[alert]" in l]
+    return "\n".join(dict.fromkeys(bad))
 
 
 def _log_size() -> int:
@@ -304,7 +324,7 @@ def start_nginx() -> None:
                           capture_output=True, text=True, timeout=30)
     if proc.returncode != 0:
         raise ConfigError(_("nginx konnte nicht gestartet werden:\n") + _clean_error(proc.stderr, settings.live_dir))
-    log.info("nginx gestartet")
+    log.info("nginx started")
 
 
 def _reload() -> None:
@@ -390,13 +410,17 @@ def _record(ok: bool, message: str) -> None:
     if not ok:
         _event("failed", message)
     elif prev is False and not pending["needed"]:
-        _event("ok", "Konfiguration wieder erfolgreich angewendet")
+        _event("ok", _("Konfiguration wieder erfolgreich angewendet"))
+
+
+# Subject of nginx configuration events; language-neutral because it is part of the status key.
+CONFIG_SUBJECT = "nginx.conf"
 
 
 def _event(status: str, message: str) -> None:
     """Configuration status change into the history (and thus to the notifications)."""
     from . import events
-    events.record_many([("nginx", "Konfiguration", status, message)])
+    events.record_many([("nginx", CONFIG_SUBJECT, status, message)])
 
 
 def clear_pending() -> None:
@@ -405,7 +429,7 @@ def clear_pending() -> None:
         was_pending = pending["needed"]
         pending.update(needed=False, reasons=[], error="", since=None, attempts=0, next_try=0.0)
     if was_pending:
-        _event("ok", "Ausstehende Änderung angewendet")
+        _event("ok", _("Ausstehende Änderung angewendet"))
 
 
 def retry_delay(attempts: int) -> float:

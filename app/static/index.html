@@ -184,7 +184,7 @@
               <tr :class="!h.enabled && 'disabled'">
                 <td class="narrow"><span class="dot" :class="hostState(h).cls" :title="hostState(h).text"></span></td>
                 <td>
-                  <template x-for="d in h.domains" :key="d"><div><a :href="(h.certificate && h.certificate.active ? 'https://' : 'http://') + d.replace('*.', '')" target="_blank" rel="noopener" x-text="d"></a><template x-if="dsShield(d)"><a href="#checks" class="shield" :class="dsShield(d).cls" :title="dsShield(d).title">DNSSEC</a></template></div></template>
+                  <template x-for="d in h.domains" :key="d"><div><a :href="(h.certificate && h.certificate.active ? 'https://' : 'http://') + d.replace('*.', '')" target="_blank" rel="noopener" x-text="d"></a><template x-if="dsShield(d)"><a href="#checks" class="shield" :class="dsShield(d).cls" :title="dsShield(d).title">DNSSEC</a></template><template x-if="hostShield(d)"><a href="#checks" class="shield" :class="hostShield(d).cls" :title="hostShield(d).title" x-text="hostShield(d).text"></a></template></div></template>
                   <div class="muted small" x-show="h.comment" x-text="h.comment"></div>
                 </td>
                 <td><span class="system" x-show="h.target_label" x-text="h.target_label" @click="filter = h.target_label" title="Nur Hosts dieses Systems anzeigen"></span>

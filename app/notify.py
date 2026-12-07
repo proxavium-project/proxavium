@@ -276,7 +276,7 @@ def send(ch: dict, ev: dict) -> None:
             r = http.post(f"{TELEGRAM_API}/bot{sec['bot_token']}/sendMessage",
                           json={"chat_id": cfg["chat_id"], "text": f"{'🔴' if problem else '🟢'} {subject}\n{text}"})
         else:
-            raise ValueError(f"Unbekannter Kanaltyp {t}")
+            raise ValueError(_("Unbekannter Kanaltyp {t}", t=t))
         if r.status_code >= 300:
             raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
 

@@ -57,7 +57,7 @@ def resolve_addresses(url: str, name: str, session=None) -> tuple[list[str], boo
         if rcode == dns.rcode.NXDOMAIN:
             exists = False
         elif rcode != dns.rcode.NOERROR:
-            raise RuntimeError(f"Resolver antwortet mit {dns.rcode.to_text(rcode)}")
+            raise RuntimeError(_("Resolver antwortet mit {rcode}", rcode=dns.rcode.to_text(rcode)))
         out += [rd.to_text() for rd in rds]
     return sorted(set(out)), exists
 
@@ -127,7 +127,7 @@ def _caa_lookup(url: str, name: str, session=None) -> tuple[str | None, list[dic
         cand = ".".join(labels[i:])
         rcode, rds = _records(url, cand, "CAA", session)
         if rcode not in (dns.rcode.NOERROR, dns.rcode.NXDOMAIN):
-            raise RuntimeError(f"Resolver antwortet mit {dns.rcode.to_text(rcode)}")
+            raise RuntimeError(_("Resolver antwortet mit {rcode}", rcode=dns.rcode.to_text(rcode)))
         if rds:
             return cand, [{"flags": rd.flags, "tag": rd.tag.decode(), "value": rd.value.decode()} for rd in rds]
     return None, []
@@ -211,7 +211,7 @@ def fetch_served_cert(host: str, sni: str, port: int | None = None) -> x509.Cert
         with ctx.wrap_socket(raw, server_hostname=sni) as tls:
             der = tls.getpeercert(binary_form=True)
     if not der:
-        raise RuntimeError("Server lieferte kein Zertifikat")
+        raise RuntimeError(_("Server lieferte kein Zertifikat"))
     return x509.load_der_x509_certificate(der)
 
 

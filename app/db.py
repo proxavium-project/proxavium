@@ -283,5 +283,6 @@ current_api_key: contextvars.ContextVar[str | None] = contextvars.ContextVar("cu
 def audit(db: Session, username: str, action: str, target: str = "", detail: str = "") -> None:
     key = current_api_key.get()
     if key and username not in ("system",):
-        username = f"{username} (API-Schlüssel „{key}“)"[:128]
+        from .i18n import _
+        username = _("{user} (API-Schlüssel „{key}“)", user=username, key=key)[:128]
     db.add(AuditLog(username=username, action=action, target=target[:255], detail=detail))

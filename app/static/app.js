@@ -638,6 +638,20 @@ document.addEventListener('alpine:init', () => {
       if (r.overall === 'bogus' || r.overall === 'mixed' || r.expiring) return { cls: r.overall === 'bogus' ? 'bad' : 'warn', title: 'DNSSEC (Zone ' + r.zone + '): ' + (r.message || this.dsBadge(r.overall).text) };
       return null;   // unsigned / not public: no icon, to keep the list calm
     },
+    // problem of the other host checks (TLS, CAA, addresses, DANE) as a small badge in the host list
+    hostShield(domain) {
+      const r = this.ds.state && (this.ds.state.hosts || []).find(x => x.domain === domain);
+      if (!r) return null;
+      const short = { tls: 'TLS', caa: 'CAA', address: 'IP', dane: 'DANE' };
+      for (const k of ['tls', 'caa', 'address', 'dane']) {
+        const c = r[k];
+        if (c && this.isProblem(c.status)) {
+          const b = this.statusBadge(c.status);
+          return { cls: b.cls === 'bad' ? 'bad' : 'warn', text: short[k], title: this.kindName(k) + ': ' + (c.message || b.text) };
+        }
+      }
+      return null;
+    },
 
     // ------------------------------------------------------------------ API keys
     async loadKeys() { this.apiKeys = await this.api('GET', '/api/keys'); },

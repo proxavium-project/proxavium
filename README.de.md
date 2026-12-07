@@ -1,10 +1,20 @@
 <p align="center"><img src="app/static/img/wordmark.svg" alt="Proxavium" width="320"></p>
 
-# Proxavium
+# Proxavium – Beyond Reverse Proxy.
 
 *Deutsch · [English](README.md)*
 
-Eine schlanke Web-Oberfläche, mit der du **nginx als Reverse Proxy** bequem verwaltest. Proxavium ist quelloffen (MIT), braucht keine Lizenz und bringt alles in einem Docker-Compose-Stack mit: nginx, die GUI und PostgreSQL.
+**Manage. Secure. Monitor.**
+
+Proxavium ist eine quelloffene, selbst gehostete Edge-Management-Plattform. Sie vereint die Verwaltung von NGINX als Reverse Proxy, Load-Balancing, automatisches Zertifikatsmanagement, integrierte Sicherheit, DNS- und TLS-Monitoring sowie Benachrichtigungen über mehrere Kanäle in einer einzigen Weboberfläche.
+
+Gebaut für Homelabs, professionelle IT-Umgebungen und Unternehmensinfrastruktur.
+
+Keine Abos. Keine Cloud-Abhängigkeit für die Verwaltungsplattform. Keine Funktionen hinter Bezahlschranken. MIT-lizenziert.
+
+Alles kommt in einem Docker-Compose-Stack: nginx, die Weboberfläche und PostgreSQL.
+
+<p align="center"><img src="docs/screenshots/de/hosts.png" alt="Proxavium: Liste der Proxy-Hosts mit Zielsystemen, Health-Checks und TLS-Status" width="900"></p>
 
 ## Funktionen
 
@@ -36,6 +46,19 @@ Eine schlanke Web-Oberfläche, mit der du **nginx als Reverse Proxy** bequem ver
 - **DNS- und TLS-Prüfungen von außen:** DNSSEC der zuständigen Zone, öffentliche A-/AAAA-Einträge gegen deine erwartete Adresse (IP oder DynDNS-Name), CAA (darf Let's Encrypt ausstellen?), optional DANE/TLSA und ein Vergleich des wirklich ausgelieferten TLS-Zertifikats mit dem verwalteten. Abfragen laufen per DNS-over-HTTPS bei Cloudflare, Quad9 und Google.
 - **Verlauf und Benachrichtigungen:** Jeder Statuswechsel (Prüfungen, Zertifikate, Health-Checks, nginx-Konfiguration) landet dauerhaft in PostgreSQL und geht an die eingerichteten Kanäle: E-Mail (SMTP), Webhook (JSON), ntfy, Gotify, Discord, Telegram.
 - **Watchdog:** Stürzt nginx ab, wird es automatisch neu gestartet. Zusätzlich gibt es einen Docker-Healthcheck.
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screenshots/de/overview.png" alt="Übersicht"> | <img src="docs/screenshots/de/host-edit.png" alt="Host bearbeiten"> |
+| **Übersicht:** nginx-Status, Health-Checks und offene DNS-/TLS-Befunde auf einen Blick | **Load-Balancing:** mehrere Ziel-Server mit Gewichtung und Backup-Server |
+| <img src="docs/screenshots/de/checks.png" alt="DNS- und TLS-Prüfungen"> | <img src="docs/screenshots/de/certificates.png" alt="Zertifikate"> |
+| **DNS & TLS:** DNSSEC, Adressen, CAA, DANE und das ausgelieferte Zertifikat je Hostname | **Zertifikate:** Let's Encrypt per HTTP- oder DNS-Challenge, dazu eigene Zertifikate |
+| <img src="docs/screenshots/de/streams.png" alt="TCP/UDP-Streams"> | <img src="docs/screenshots/de/hosts-dark.png" alt="Dunkles Design"> |
+| **TCP/UDP-Streams** mit Health-Checks und Zugriffslisten | **Dunkles Design**, nach Systemeinstellung oder pro Browser umschaltbar |
+
+*Die Screenshots zeigen eine Demo-Installation mit Beispiel-Domains und -Adressen.*
 
 ## Schnellstart
 

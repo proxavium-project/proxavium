@@ -162,7 +162,7 @@ def _ensure_admin() -> None:
     with session_scope() as db:
         if db.scalar(select(func.count(User.id))) == 0 and settings.initial_admin_user and settings.initial_admin_password:
             db.add(User(username=settings.initial_admin_user, password_hash=hash_password(settings.initial_admin_password)))
-            audit(db, "system", "user.create", settings.initial_admin_user, "aus Umgebungsvariablen")
+            audit(db, "system", "user.create", settings.initial_admin_user, _("aus Umgebungsvariablen"))
 
 
 @asynccontextmanager
@@ -197,21 +197,24 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Proxavium", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None,
-              openapi_url="/api/openapi.json",
-              description="Anmeldung per Sitzung (POST /api/auth/login, danach Cookie + Header `X-Proxavium: 1` bei "
-                          "schreibenden Aufrufen) oder per API-Schlüssel (`Authorization: Bearer pxv_…`, kein CSRF-Header nötig).")
+              openapi_url="/api/openapi.json")
+_openapi_cache: dict[str, dict] = {}
 
 
 def _openapi():
-    """Add the API key to the OpenAPI schema so that Swagger UI shows an "Authorize" button."""
-    if app.openapi_schema:
-        return app.openapi_schema
+    """OpenAPI schema in the current language, with the API key as security scheme so that
+    Swagger UI shows an "Authorize" button. Cached per language."""
+    lang = i18n.current()
+    if lang in _openapi_cache:
+        return _openapi_cache[lang]
     from fastapi.openapi.utils import get_openapi
-    schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+    description = _("Anmeldung per Sitzung (POST /api/auth/login, danach Cookie + Header `X-Proxavium: 1` bei "
+                    "schreibenden Aufrufen) oder per API-Schlüssel (`Authorization: Bearer pxv_…`, kein CSRF-Header nötig).")
+    schema = get_openapi(title=app.title, version=app.version, description=description, routes=app.routes)
     schema.setdefault("components", {})["securitySchemes"] = {
-        "apiKey": {"type": "http", "scheme": "bearer", "description": "API-Schlüssel aus Einstellungen → API (pxv_…)"}}
+        "apiKey": {"type": "http", "scheme": "bearer", "description": _("API-Schlüssel aus Einstellungen → API (pxv_…)")}}
     schema["security"] = [{"apiKey": []}]
-    app.openapi_schema = schema
+    _openapi_cache[lang] = schema
     return schema
 
 
@@ -328,7 +331,7 @@ def auth_setup(data: UserIn, response: Response, db: Session = Depends(get_db)):
     user = User(username=data.username, password_hash=hash_password(data.password))
     db.add(user)
     db.flush()
-    audit(db, user.username, "user.create", user.username, "Ersteinrichtung")
+    audit(db, user.username, "user.create", user.username, _("Ersteinrichtung"))
     _set_cookie(response, create_session(db, user))
     db.commit()
     return {"user": user.username}
@@ -358,7 +361,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
             return JSONResponse({"detail": _("Code ungültig oder bereits verwendet"), "totp_required": True},
                                 status_code=401)
         if kind == "recovery":
-            audit(db, user.username, "2fa.recovery_used", ip, f"noch {len(user.recovery_codes)} Codes übrig")
+            audit(db, user.username, "2fa.recovery_used", ip, _("noch {n} Codes übrig", n=len(user.recovery_codes)))
     throttle.reset(ip)
     _set_cookie(response, create_session(db, user))
     audit(db, user.username, "login", ip)
@@ -482,7 +485,9 @@ def create_key(data: ApiKeyIn, me: User = Depends(session_user), db: Session = D
     expires = datetime.now(timezone.utc) + timedelta(days=data.expires_days) if data.expires_days else None
     ak = ApiKey(name=data.name, key_hash=key_hash, prefix=prefix, scope=data.scope, user_id=me.id, expires_at=expires)
     db.add(ak)
-    audit(db, me.username, "apikey.create", data.name, f"{data.scope}, " + (f"läuft ab {expires:%d.%m.%Y}" if expires else "unbegrenzt"))
+    audit(db, me.username, "apikey.create", data.name,
+          _("{scope}, läuft ab {date}", scope=data.scope, date=expires.strftime(_("%d.%m.%Y"))) if expires
+          else _("{scope}, unbegrenzt", scope=data.scope))
     db.commit()
     return {"key": key, **_key_row(ak)}   # the plain-text key: this one time only
 
@@ -493,7 +498,7 @@ def toggle_key(key_id: int, me: User = Depends(session_user), db: Session = Depe
     if not ak or ak.user_id != me.id:
         raise HTTPException(404, _("Schlüssel nicht gefunden"))
     ak.enabled = not ak.enabled
-    audit(db, me.username, "apikey.toggle", ak.name, "aktiviert" if ak.enabled else "deaktiviert")
+    audit(db, me.username, "apikey.toggle", ak.name, _("aktiviert") if ak.enabled else _("deaktiviert"))
     db.commit()
     return _key_row(ak)
 
@@ -884,7 +889,7 @@ def create_le(data: LetsEncryptIn, me: User = Depends(current_user), db: Session
     db.add(c)
     db.flush()
     audit(db, me.username, "cert.request", c.name,
-          ", ".join(data.domains) + (" (DNS-Challenge)" if data.challenge == "dns" else ""))
+          ", ".join(data.domains) + (_(" (DNS-Challenge)") if data.challenge == "dns" else ""))
     db.commit()
     certs.request_async(c.id)
     return _cert_out(c, db)
@@ -947,7 +952,7 @@ def cert_export(cert_id: int, data: CertExportIn, request: Request, me: User = D
         content, filename, mime = certs.export(c, data.format, data.pfx_password, data.legacy)
     except certs.CertError as e:
         raise HTTPException(400, str(e)) from e
-    audit(db, me.username, "cert.export", c.name, certs.EXPORT_FORMATS[data.format][0])
+    audit(db, me.username, "cert.export", c.name, _(certs.EXPORT_FORMATS[data.format][0]))
     db.commit()
     return Response(content, media_type=mime, headers={
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
@@ -1031,7 +1036,7 @@ def create_dns(data: DnsCredentialIn, me: User = Depends(current_user), db: Sess
                       propagation_seconds=data.propagation_seconds)
     db.add(c)
     db.flush()
-    audit(db, me.username, "dns.create", data.name, PROVIDERS[data.provider].label)
+    audit(db, me.username, "dns.create", data.name, _(PROVIDERS[data.provider].label))
     db.commit()
     return _dns_out(c, db)
 
@@ -1047,7 +1052,7 @@ def update_dns(cred_id: int, data: DnsCredentialIn, me: User = Depends(current_u
         old = {}
     c.data = encrypt_json(_dns_values(data, old))
     c.name, c.provider, c.propagation_seconds = data.name, data.provider, data.propagation_seconds
-    audit(db, me.username, "dns.update", data.name, PROVIDERS[data.provider].label)
+    audit(db, me.username, "dns.update", data.name, _(PROVIDERS[data.provider].label))
     db.commit()
     return _dns_out(c, db)
 
@@ -1141,8 +1146,9 @@ def checks_settings(data: DnssecSettingsIn, me: User = Depends(current_user), db
         else:
             db.add(Setting(key=k, value=v))
     audit(db, me.username, "checks.settings", "",
-          f"Resolver {data.resolvers} {data.custom_url}; ausgeschlossen {data.exclude}; erwartet {data.expected}; "
-          f"DANE {data.dane}; TLS {data.tls_mode}".strip())
+          _("Resolver {resolvers} {custom}; ausgeschlossen {exclude}; erwartet {expected}; DANE {dane}; TLS {tls}",
+            resolvers=data.resolvers, custom=data.custom_url, exclude=data.exclude, expected=data.expected,
+            dane=data.dane, tls=data.tls_mode))
     db.commit()
     return _checks_state(db)
 
@@ -1167,7 +1173,7 @@ def notify_create(data: ChannelIn, me: User = Depends(current_user), db: Session
         ch = notify.save_channel(db, data.model_dump())
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    audit(db, me.username, "notify.channel", ch["name"], f"{ch['type']} angelegt")
+    audit(db, me.username, "notify.channel", ch["name"], _("{type} angelegt", type=ch["type"]))
     db.commit()
     return {"id": ch["id"], "channels": notify.public_channels(db)}
 
@@ -1178,7 +1184,7 @@ def notify_update(channel_id: str, data: ChannelIn, me: User = Depends(current_u
         ch = notify.save_channel(db, data.model_dump(), channel_id)
     except ValueError as e:
         raise HTTPException(422, str(e)) from e
-    audit(db, me.username, "notify.channel", ch["name"], f"{ch['type']} geändert")
+    audit(db, me.username, "notify.channel", ch["name"], _("{type} geändert", type=ch["type"]))
     db.commit()
     return {"id": ch["id"], "channels": notify.public_channels(db)}
 
@@ -1187,7 +1193,7 @@ def notify_update(channel_id: str, data: ChannelIn, me: User = Depends(current_u
 def notify_delete(channel_id: str, me: User = Depends(current_user), db: Session = Depends(get_db)):
     if not notify.delete_channel(db, channel_id):
         raise HTTPException(404, _("Kanal nicht gefunden"))
-    audit(db, me.username, "notify.channel", channel_id, "gelöscht")
+    audit(db, me.username, "notify.channel", channel_id, _("gelöscht"))
     db.commit()
     return {"channels": notify.public_channels(db)}
 
@@ -1257,7 +1263,7 @@ def crowdsec_ban(data: CrowdsecDecisionIn, request: Request, me: User = Depends(
             pass
     result = crowdsec.add_decision(db, value, data.duration, data.reason, data.type, me.username,
                                    data.bypass_allowlist)
-    audit(db, me.username, "crowdsec.ban", value, f"{data.type} für {data.duration}: {result['reason']}")
+    audit(db, me.username, "crowdsec.ban", value, _("{type} für {duration}: {reason}", type=data.type, duration=data.duration, reason=result["reason"]))
     db.commit()
     return result
 
@@ -1266,7 +1272,7 @@ def crowdsec_ban(data: CrowdsecDecisionIn, request: Request, me: User = Depends(
 def crowdsec_unban(decision_id: int, value: str = "", me: User = Depends(current_user),
                    db: Session = Depends(get_db)):
     n = crowdsec.delete_decision(db, decision_id)
-    audit(db, me.username, "crowdsec.unban", value[:255], f"Entscheidung #{decision_id}")
+    audit(db, me.username, "crowdsec.unban", value[:255], _("Entscheidung #{id}", id=decision_id))
     db.commit()
     return {"deleted": n}
 

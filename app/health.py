@@ -156,7 +156,7 @@ class Monitor:
         # must still go to nginx or be marked pending.
         try:
             with session_scope() as db:
-                audit(db, "system", "health.change", "", "Ausgefallen: " + (", ".join(down) or "keine"))
+                audit(db, "system", "health.change", "", _("Ausgefallen: {servers}", servers=", ".join(down) or _("keine")))
                 names = self._names(db, snap)
             from . import events
             events.record_many([("health", f"{names.get((k, i), f'{k} #{i}')} → {a}",

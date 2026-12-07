@@ -1,10 +1,20 @@
 <p align="center"><img src="app/static/img/wordmark.svg" alt="Proxavium" width="320"></p>
 
-# Proxavium
+# Proxavium – Beyond Reverse Proxy.
 
 *English · [Deutsch](README.de.md)*
 
-A lean web interface for managing **nginx as a reverse proxy**. Proxavium is open source (MIT), needs no licence and ships everything in one Docker Compose stack: nginx, the GUI and PostgreSQL.
+**Manage. Secure. Monitor.**
+
+Proxavium is an open-source, self-hosted edge management platform that combines NGINX reverse proxy management, load balancing, automated certificate management, integrated security, DNS and TLS monitoring, and multi-channel notifications in a single web interface.
+
+Built for homelabs, professional IT environments and enterprise infrastructure.
+
+No subscriptions. No cloud dependencies for the management platform. No feature paywalls. MIT licensed.
+
+Everything ships in one Docker Compose stack: nginx, the web interface and PostgreSQL.
+
+<p align="center"><img src="docs/screenshots/en/hosts.png" alt="Proxavium: list of proxy hosts with target systems, health checks and TLS status" width="900"></p>
 
 ## Features
 
@@ -36,6 +46,19 @@ A lean web interface for managing **nginx as a reverse proxy**. Proxavium is ope
 - **External DNS and TLS checks:** DNSSEC of the responsible zone, public A/AAAA records against your expected address (IP or DynDNS name), CAA (may Let's Encrypt issue?), optional DANE/TLSA and a comparison of the TLS certificate actually served with the managed one. Queries go via DNS-over-HTTPS to Cloudflare, Quad9 and Google.
 - **History and notifications:** every status change (checks, certificates, health checks, nginx configuration) is stored permanently in PostgreSQL and sent to the configured channels: e-mail (SMTP), webhook (JSON), ntfy, Gotify, Discord, Telegram.
 - **Watchdog:** if nginx crashes it is restarted automatically. A Docker health check is included as well.
+
+## Screenshots
+
+| | |
+|---|---|
+| <img src="docs/screenshots/en/overview.png" alt="Overview"> | <img src="docs/screenshots/en/host-edit.png" alt="Editing a host"> |
+| **Overview:** nginx status, health checks and open DNS/TLS findings at a glance | **Load balancing:** several upstream servers with weights and a backup server |
+| <img src="docs/screenshots/en/checks.png" alt="DNS and TLS checks"> | <img src="docs/screenshots/en/certificates.png" alt="Certificates"> |
+| **DNS & TLS:** DNSSEC, addresses, CAA, DANE and the served certificate per hostname | **Certificates:** Let's Encrypt via HTTP or DNS challenge, plus your own certificates |
+| <img src="docs/screenshots/en/streams.png" alt="TCP/UDP streams"> | <img src="docs/screenshots/en/hosts-dark.png" alt="Dark theme"> |
+| **TCP/UDP streams** with health checks and access lists | **Dark theme**, following the system setting or switched per browser |
+
+*The screenshots show a demo installation with example domains and addresses.*
 
 ## Quick start
 

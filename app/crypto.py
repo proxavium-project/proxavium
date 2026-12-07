@@ -12,6 +12,7 @@ from functools import lru_cache
 from cryptography.fernet import Fernet, InvalidToken
 
 from .config import env, settings
+from .i18n import _
 
 
 class SecretError(Exception):
@@ -34,7 +35,7 @@ def _fernet() -> Fernet:
     try:
         return Fernet(key.encode())
     except ValueError as e:
-        raise SecretError("PROXAVIUM_SECRET_KEY bzw. secret.key ist ungültig") from e
+        raise SecretError(_("PROXAVIUM_SECRET_KEY bzw. secret.key ist ungültig")) from e
 
 
 def encrypt(value: str) -> str:
@@ -45,8 +46,8 @@ def decrypt(token: str) -> str:
     try:
         return _fernet().decrypt(token.encode()).decode()
     except InvalidToken as e:
-        raise SecretError("Gespeichertes Geheimnis lässt sich nicht entschlüsseln – "
-                          "wurde secret.key bzw. PROXAVIUM_SECRET_KEY geändert?") from e
+        raise SecretError(_("Gespeichertes Geheimnis lässt sich nicht entschlüsseln – "
+                            "wurde secret.key bzw. PROXAVIUM_SECRET_KEY geändert?")) from e
 
 
 def encrypt_json(data: dict) -> str:
