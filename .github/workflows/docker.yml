@@ -56,7 +56,7 @@ jobs:
           echo "release=$release" >> "$GITHUB_OUTPUT"
           echo "Building ${release:-main (edge)}"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ steps.what.outputs.ref }}
 
