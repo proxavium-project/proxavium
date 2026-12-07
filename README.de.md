@@ -4,6 +4,8 @@
 
 *Deutsch · [English](README.md)*
 
+[![Build](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml/badge.svg)](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml) [![Image](https://img.shields.io/badge/image-ghcr.io%2Fproxavium--project%2Fproxavium-blue)](https://github.com/proxavium-project/proxavium/pkgs/container/proxavium) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **Manage. Secure. Monitor.**
 
 Proxavium ist eine quelloffene, selbst gehostete Edge-Management-Plattform. Sie vereint die Verwaltung von NGINX als Reverse Proxy, Load-Balancing, automatisches Zertifikatsmanagement, integrierte Sicherheit, DNS- und TLS-Monitoring sowie Benachrichtigungen über mehrere Kanäle in einer einzigen Weboberfläche.
@@ -63,12 +65,21 @@ Alles kommt in einem Docker-Compose-Stack: nginx, die Weboberfläche und Postgre
 ## Schnellstart
 
 ```bash
+git clone https://github.com/proxavium-project/proxavium.git && cd proxavium
 cp docker-compose.sample.yml docker-compose.yml   # Vorlage – danach an deine Umgebung anpassen
 cp .env.example .env                              # POSTGRES_PASSWORD setzen!
-docker compose up -d --build
+docker compose up -d
 ```
 
-Die mitgelieferte `docker-compose.sample.yml` ist nur eine Vorlage. Deine eigene `docker-compose.yml` ist nicht Teil des Pakets, deshalb überschreibt ein Update sie nicht.
+Compose lädt das fertige Image `ghcr.io/proxavium-project/proxavium` (amd64 und arm64, z. B. Raspberry Pi 4/5). Die mitgelieferte `docker-compose.sample.yml` ist nur eine Vorlage; deine eigene `docker-compose.yml` ignoriert Git, ein Update überschreibt sie also nicht.
+
+| Image-Tag | Inhalt |
+|---|---|
+| `latest` | Aktuelles Release – empfohlen |
+| `1.2`, `1.2.3` | Feste Release-Linie bzw. Version |
+| `edge` | Aktueller Stand des `main`-Branches, zum Testen |
+
+Release-Images werden wöchentlich neu gebaut und enthalten so immer die aktuellen Sicherheitsupdates von `nginx:stable` und Debian. Wer das Image selbst bauen will, ersetzt in der `docker-compose.yml` `image:` durch `build: .` und startet mit `docker compose up -d --build`.
 
 Die Web-GUI ist standardmäßig **nur auf dem Server selbst** erreichbar (`127.0.0.1:81`). Für den Zugriff aus dem LAN trägst du in der `.env` die LAN-IP des Servers ein, z. B. `PROXAVIUM_ADMIN_BIND=192.168.1.10`.
 
@@ -300,16 +311,17 @@ Das Logo (`app/static/img/`) ist eine Buchstabenmarke „Px“ in Inter ExtraBol
 
 ## Aktualisieren
 
-Sicherheitsupdates für den ganzen Stack (nginx, Debian-Pakete, certbot, Postgres, CrowdSec):
+Neue Versionen und Sicherheitsupdates für den ganzen Stack (Proxavium, nginx, Debian-Pakete, certbot, Postgres, CrowdSec):
 
 ```bash
-docker compose pull --ignore-buildable      # Postgres + CrowdSec; Proxavium wird lokal gebaut und übersprungen
-docker compose build --pull --no-cache      # aktuelles nginx:stable holen und Proxavium neu bauen
+git pull                     # aktuelle Vorlagen und CrowdSec-Dateien (deine docker-compose.yml bleibt unberührt)
+docker compose pull
 docker compose up -d
-docker compose exec proxavium nginx -v         # Kontrolle
 ```
 
-`docker compose up -d --build` allein reicht dafür nicht: Es verwendet ein bereits vorhandenes `nginx:stable` aus dem Cache. Für ein Update von Proxavium selbst (neue ZIP entpackt) genügt dagegen `docker compose up -d --build`.
+Die laufende Version steht unten in der Seitenleiste. Datenbankänderungen spielt Proxavium beim Start selbst ein.
+
+Wer das Image selbst baut (`build: .`), nimmt stattdessen `docker compose build --pull --no-cache && docker compose up -d` – ein einfaches `--build` verwendet das zwischengespeicherte `nginx:stable`.
 
 ## Datensicherung
 
@@ -356,6 +368,12 @@ PROXAVIUM_TEST_DATABASE_URL=postgresql+psycopg://proxavium:proxavium@localhost/p
 Die Tests leeren die Test-Datenbank. Deshalb muss deren Name auf `_test` enden, und `PROXAVIUM_DATABASE_URL` wird bewusst ignoriert.
 
 Die Oberfläche ist reines HTML/CSS mit [Alpine.js](https://alpinejs.dev) (liegt im Repo). Es gibt keinen Build-Schritt.
+
+GitHub Actions führt bei jedem Push und Pull Request die Tests aus (Python 3.11 und 3.13, PostgreSQL, echtes `nginx -t`). Pushes auf `main` veröffentlichen das Image `edge`; ein Release entsteht durch einen Versions-Tag:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0   # baut und veröffentlicht :1.2.0, :1.2 und :latest
+```
 
 ## Noch nicht enthalten / Ideen
 

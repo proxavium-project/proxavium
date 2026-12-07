@@ -10,7 +10,7 @@ httpx>=0.27,<1
 pyotp>=2.9,<3
 segno>=1.6,<2
 dnspython[doh]>=2.6,<3
-# Let's Encrypt + DNS-Plugins (DNS-01-Challenge)
+# Let's Encrypt + DNS plugins (DNS-01 challenge)
 certbot>=3,<6
 certbot-dns-cloudflare
 certbot-dns-digitalocean

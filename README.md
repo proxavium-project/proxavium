@@ -4,6 +4,8 @@
 
 *English · [Deutsch](README.de.md)*
 
+[![Build](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml/badge.svg)](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml) [![Image](https://img.shields.io/badge/image-ghcr.io%2Fproxavium--project%2Fproxavium-blue)](https://github.com/proxavium-project/proxavium/pkgs/container/proxavium) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 **Manage. Secure. Monitor.**
 
 Proxavium is an open-source, self-hosted edge management platform that combines NGINX reverse proxy management, load balancing, automated certificate management, integrated security, DNS and TLS monitoring, and multi-channel notifications in a single web interface.
@@ -63,12 +65,21 @@ Everything ships in one Docker Compose stack: nginx, the web interface and Postg
 ## Quick start
 
 ```bash
+git clone https://github.com/proxavium-project/proxavium.git && cd proxavium
 cp docker-compose.sample.yml docker-compose.yml   # template - adjust to your environment afterwards
 cp .env.example .env                              # set POSTGRES_PASSWORD!
-docker compose up -d --build
+docker compose up -d
 ```
 
-The bundled `docker-compose.sample.yml` is only a template. Your own `docker-compose.yml` is not part of the package, so an update never overwrites it.
+Compose pulls the prebuilt image `ghcr.io/proxavium-project/proxavium` (amd64 and arm64, e.g. Raspberry Pi 4/5). The bundled `docker-compose.sample.yml` is only a template; your own `docker-compose.yml` is ignored by Git, so updates never overwrite it.
+
+| Image tag | Contents |
+|---|---|
+| `latest` | Current release – recommended |
+| `1.2`, `1.2.3` | A fixed release line or version |
+| `edge` | Current state of the `main` branch, for testing |
+
+Release images are rebuilt weekly so they always contain the latest security updates of `nginx:stable` and Debian. To build the image yourself instead, replace `image:` with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 By default the web GUI is reachable **only on the server itself** (`127.0.0.1:81`). For access from the LAN, put the LAN IP of the server into `.env`, e.g. `PROXAVIUM_ADMIN_BIND=192.168.1.10`.
 
@@ -300,16 +311,17 @@ The logo (`app/static/img/`) is a "Px" letter mark in Inter ExtraBold, embedded 
 
 ## Updating
 
-Security updates for the whole stack (nginx, Debian packages, certbot, Postgres, CrowdSec):
+New releases and security updates for the whole stack (Proxavium, nginx, Debian packages, certbot, Postgres, CrowdSec):
 
 ```bash
-docker compose pull --ignore-buildable      # Postgres + CrowdSec; Proxavium is built locally and skipped
-docker compose build --pull --no-cache      # fetch the current nginx:stable and rebuild Proxavium
+git pull                     # updated templates and CrowdSec files (your docker-compose.yml stays untouched)
+docker compose pull
 docker compose up -d
-docker compose exec proxavium nginx -v         # verify
 ```
 
-`docker compose up -d --build` alone is not enough for that: it reuses an already present `nginx:stable` from the cache. For an update of Proxavium itself (new ZIP extracted), `docker compose up -d --build` is sufficient.
+The running version is shown at the bottom of the sidebar. Database changes are applied automatically at startup.
+
+If you build the image yourself (`build: .`), use `docker compose build --pull --no-cache && docker compose up -d` instead – a plain `--build` reuses the cached `nginx:stable`.
 
 ## Backup
 
@@ -356,6 +368,12 @@ PROXAVIUM_TEST_DATABASE_URL=postgresql+psycopg://proxavium:proxavium@localhost/p
 The tests wipe the test database. Its name must therefore end in `_test`, and `PROXAVIUM_DATABASE_URL` is deliberately ignored.
 
 The UI is plain HTML/CSS with [Alpine.js](https://alpinejs.dev) (bundled in the repo). There is no build step.
+
+GitHub Actions runs the tests (Python 3.11 and 3.13, PostgreSQL, real `nginx -t`) for every push and pull request. Pushes to `main` publish the `edge` image; a release is published by pushing a version tag:
+
+```bash
+git tag v1.2.0 && git push origin v1.2.0   # builds and publishes :1.2.0, :1.2 and :latest
+```
 
 ## Not included yet / ideas
 

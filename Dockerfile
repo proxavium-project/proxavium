@@ -1,7 +1,11 @@
 # Official nginx image (stable) - ships the stream, SSL and HTTP/2 modules
 FROM nginx:stable
 
-ENV PYTHONDONTWRITEBYTECODE=1 \
+# Set by the release workflow (e.g. 1.2.0); "dev" for local builds
+ARG PROXAVIUM_VERSION=dev
+
+ENV PROXAVIUM_VERSION=${PROXAVIUM_VERSION} \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH=/opt/venv/bin:$PATH \
     PROXAVIUM_DATA_DIR=/data \

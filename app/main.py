@@ -196,7 +196,8 @@ async def lifespan(app: FastAPI):
         nginx.stop_nginx()
 
 
-app = FastAPI(title="Proxavium", version="1.0.0", lifespan=lifespan, docs_url=None, redoc_url=None,
+VERSION = env("PROXAVIUM_VERSION", "dev")
+app = FastAPI(title="Proxavium", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None,
               openapi_url="/api/openapi.json")
 _openapi_cache: dict[str, dict] = {}
 
@@ -563,6 +564,7 @@ def status(_u: User = Depends(current_user), db: Session = Depends(get_db)):
     down = sum(1 for objs in snap.values() for srv in objs.values() for s in srv.values() if not s["healthy"])
     total = sum(len(srv) for objs in snap.values() for srv in objs.values())
     return {
+        "version": VERSION,
         "nginx": {"running": nginx.nginx_pid() is not None, "pid": nginx.nginx_pid(),
                   "version": ".".join(map(str, nginx.nginx_version())), "stream_module": nginx.has_stream_module(),
                   "http3": nginx.has_http3(),

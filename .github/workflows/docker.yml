@@ -1,0 +1,100 @@
+name: Docker image
+
+# Builds the image for amd64 and arm64 and publishes it to the GitHub Container Registry:
+#   push to main         -> :edge
+#   tag vX.Y.Z           -> :X.Y.Z, :X.Y, :latest
+#   weekly schedule      -> rebuilds the latest release (same tags), so the image picks up
+#                           security updates of nginx:stable and Debian without a new release
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+
+  image:
+    needs: tests
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Determine what to build
+        id: what
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          release=""
+          if [ "$REF_TYPE" = "tag" ]; then
+            release="$REF_NAME"
+          elif [ "$EVENT" = "schedule" ]; then
+            release=$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$REPO" 'v*.*.*' \
+                      | head -n1 | sed 's#.*refs/tags/##')
+          fi
+          if [ -n "$release" ]; then
+            echo "ref=refs/tags/$release" >> "$GITHUB_OUTPUT"
+            echo "version=${release#v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
+            echo "version=edge" >> "$GITHUB_OUTPUT"
+          fi
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Building ${release:-main (edge)}"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.what.outputs.ref }}
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
+          tags: |
+            type=raw,value=edge,enable=${{ steps.what.outputs.release == '' }}
+            type=semver,pattern={{version}},value=${{ steps.what.outputs.release }},enable=${{ steps.what.outputs.release != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.what.outputs.release }},enable=${{ steps.what.outputs.release != '' }}
+            type=raw,value=latest,enable=${{ steps.what.outputs.release != '' }}
+          labels: |
+            org.opencontainers.image.title=Proxavium
+            org.opencontainers.image.description=Self-hosted edge management platform: NGINX reverse proxy, certificates, DNS/TLS monitoring
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.version=${{ steps.what.outputs.version }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          pull: true                  # always build on the current nginx:stable
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: PROXAVIUM_VERSION=${{ steps.what.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true

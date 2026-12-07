@@ -1,8 +1,10 @@
 # Template: copy to docker-compose.yml and adjust (paths, ports, profiles).
 services:
   proxavium:
-    build: .
-    image: proxavium:latest
+    # Prebuilt image (amd64/arm64). Tags: latest = current release, X.Y / X.Y.Z = fixed version,
+    # edge = current main branch. To build locally instead, comment out "image" and enable "build".
+    image: ghcr.io/proxavium-project/proxavium:latest
+    # build: .
     restart: unless-stopped
     depends_on:
       db:
@@ -19,7 +21,7 @@ services:
       # - "1883:1883"
       # - "53:53/udp"
     environment:
-      PROXAVIUM_DATABASE_URL: postgresql+psycopg://proxavium:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD in .env setzen}@db:5432/proxavium
+      PROXAVIUM_DATABASE_URL: postgresql+psycopg://proxavium:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/proxavium
       # Optional: create the first admin automatically (otherwise setup in the browser)
       PROXAVIUM_ADMIN_USER: ${PROXAVIUM_ADMIN_USER:-}
       PROXAVIUM_ADMIN_PASSWORD: ${PROXAVIUM_ADMIN_PASSWORD:-}
@@ -42,7 +44,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: proxavium
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD in .env setzen}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: proxavium
     volumes:
       - db-data:/var/lib/postgresql/data

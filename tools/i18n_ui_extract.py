@@ -53,6 +53,7 @@ class P(HTMLParser):
 
 # texts that stay the same in every language (names, codes, examples, protocol terms)
 IGNORE = {
+    "Proxavium ",
     "Proxavium", "Prox", "avium", "DE", "EN", "nginx", "CrowdSec", "DNSSEC", "CAA", "DANE", "DANE/TLSA", "TLS", "TLSA",
     "TCP", "UDP", "TCP/UDP", "TCP + UDP", "TCP+UDP", "HTTP", "HTTPS", "HTTP/3 (QUIC)", "API", "TLS / HTTPS", "DNS-API",
     "SHA-256", "SHA-1", "OCSP", "STARTTLS (587)", "TLS/SSL (465)", "IP", "IPv6", "DNSViz", "ntfy", "Gotify", "Discord",

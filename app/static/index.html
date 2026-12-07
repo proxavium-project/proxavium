@@ -75,6 +75,7 @@
       <button type="button" class="flag" :class="lang === 'en' && 'active'" @click="setLang('en')" title="English" aria-label="English">
         <svg viewBox="0 0 60 30" aria-hidden="true"><clipPath id="uk"><rect width="60" height="30"/></clipPath><g clip-path="url(#uk)"><rect width="60" height="30" fill="#012169"/><path d="M0 0L60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0L60 30M60 0L0 30" stroke="#C8102E" stroke-width="2"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>
       </button>
+      <span class="version" x-show="status && status.version" x-text="status && status.version" :title="'Proxavium ' + (status && status.version)"></span>
     </div>
   </aside>
 
