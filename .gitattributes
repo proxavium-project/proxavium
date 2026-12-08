@@ -1,0 +1,8 @@
+# Unix line endings in the repository and in every checkout (also on Windows):
+# shell scripts, nginx templates and Dockerfiles must not get CRLF.
+* text=auto eol=lf
+
+*.png    binary
+*.ico    binary
+*.woff2  binary
+*.tgz    binary
