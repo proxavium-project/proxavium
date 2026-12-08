@@ -333,12 +333,13 @@ Run the commands in the folder with your `docker-compose.yml`. `/data` is read s
 (
   set -eu
   umask 077   # folder and files readable by you only: private keys, secret.key, password hashes
-  dir="backups/proxavium-$(date +%Y%m%d-%H%M%S)"
   mkdir -p backups
-  mkdir "$dir.partial"
-  docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > "$dir.partial/proxavium.sql"
-  docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > "$dir.partial/proxavium-data.tgz"
-  mv "$dir.partial" "$dir"
+  part=$(mktemp -d "backups/partial.proxavium-$(date +%Y%m%d-%H%M%S)-XXXXXX")   # unique, created atomically with mode 700; renamed once complete
+  dir="backups/${part#backups/partial.}"
+  docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > "$part/proxavium.sql"
+  docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > "$part/proxavium-data.tgz"
+  [ ! -e "$dir" ] || { echo "ERROR: $dir already exists" >&2; exit 1; }   # mv would move into it
+  mv "$part" "$dir"
   echo "Backup written to $dir"
   # should list secret.key (unless PROXAVIUM_SECRET_KEY is set) and one folder per Let's Encrypt certificate
   tar tzf "$dir/proxavium-data.tgz" | grep -E '^\./(secret\.key|letsencrypt/live/[^/]+/)$' \
@@ -346,8 +347,8 @@ Run the commands in the folder with your `docker-compose.yml`. `/data` is read s
 )
 ```
 
-- Every run writes a new folder `backups/proxavium-<date>-<time>`, so a run never overwrites an older backup. `umask` only applies to newly created files – an existing file keeps its permissions when it is overwritten, which cannot happen here.
-- The folder is called `….partial` until both files are complete. `set -e` stops at the first error, so a failed run leaves a `.partial` folder behind and the last good backup untouched. Delete `.partial` folders after checking what went wrong.
+- Every run writes a new folder `backups/proxavium-<date>-<time>-<random>`, so a run never overwrites an older backup. `mktemp -d` makes the name unique even when automated runs start within the same second (without that, `mv` would move the new folder *into* an existing one) and creates it with mode `700`. `umask` only applies to newly created files – an existing file keeps its permissions when it is overwritten, which cannot happen here.
+- Until both files are complete the folder is called `partial.proxavium-…`. `set -e` stops at the first error, so a failed run leaves a `partial.` folder behind and the last good backup untouched. Delete `partial.` folders after checking what went wrong.
 - `-T` matters: without it Compose allocates a terminal and corrupts the binary stream. The parentheses run everything in a subshell, so neither `umask` nor `set -e` stays in effect in your shell.
 - If `backups/` already existed, it keeps its permissions; the backup folders inside are `700` either way. Keep copies off-site equally protected, and delete old folders yourself.
 
@@ -356,7 +357,7 @@ Run the commands in the folder with your `docker-compose.yml`. `/data` is read s
 On the same or a new server, with your `docker-compose.yml` and `.env` (an existing `PROXAVIUM_SECRET_KEY` must be the same as before). Set `B` to the backup folder you want to restore:
 
 ```bash
-B=backups/proxavium-20261208-120000
+B=backups/proxavium-20261208-120000-a1B2c3
 docker compose stop proxavium
 docker compose up -d --wait db
 docker compose exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < "$B/proxavium.sql"
@@ -374,7 +375,7 @@ If Proxavium starts with a database that contains encrypted secrets but without 
 Restore into a throwaway stack under another project name, in a copy of the folder so that relative bind mounts point somewhere new as well. `docker compose run` publishes no ports, so this runs next to the live installation:
 
 ```bash
-B=backups/proxavium-20261208-120000
+B=backups/proxavium-20261208-120000-a1B2c3
 mkdir -m 700 ~/pxv-restore-test && cp docker-compose.yml .env "$B"/proxavium.sql "$B"/proxavium-data.tgz ~/pxv-restore-test/
 cd ~/pxv-restore-test
 docker compose -p pxv-restore-test up -d --wait db
