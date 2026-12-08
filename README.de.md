@@ -333,12 +333,13 @@ Die Befehle laufen im Ordner mit deiner `docker-compose.yml`. `/data` wird direk
 (
   set -eu
   umask 077   # Ordner und Dateien nur für dich lesbar: private Schlüssel, secret.key, Passwort-Hashes
-  dir="backups/proxavium-$(date +%Y%m%d-%H%M%S)"
   mkdir -p backups
-  mkdir "$dir.partial"
-  docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > "$dir.partial/proxavium.sql"
-  docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > "$dir.partial/proxavium-data.tgz"
-  mv "$dir.partial" "$dir"
+  part=$(mktemp -d "backups/partial.proxavium-$(date +%Y%m%d-%H%M%S)-XXXXXX")   # eindeutig, atomar mit Modus 700 angelegt; nach Abschluss umbenannt
+  dir="backups/${part#backups/partial.}"
+  docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > "$part/proxavium.sql"
+  docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > "$part/proxavium-data.tgz"
+  [ ! -e "$dir" ] || { echo "ERROR: $dir already exists" >&2; exit 1; }   # mv würde hineinschieben
+  mv "$part" "$dir"
   echo "Backup written to $dir"
   # sollte secret.key zeigen (außer bei gesetztem PROXAVIUM_SECRET_KEY) und je Let's-Encrypt-Zertifikat einen Ordner
   tar tzf "$dir/proxavium-data.tgz" | grep -E '^\./(secret\.key|letsencrypt/live/[^/]+/)$' \
@@ -346,8 +347,8 @@ Die Befehle laufen im Ordner mit deiner `docker-compose.yml`. `/data` wird direk
 )
 ```
 
-- Jeder Lauf schreibt in einen neuen Ordner `backups/proxavium-<Datum>-<Uhrzeit>` und überschreibt nie ein älteres Backup. `umask` wirkt nur auf neu angelegte Dateien – eine vorhandene Datei behält beim Überschreiben ihre Rechte, das kann hier nicht passieren.
-- Bis beide Dateien vollständig sind, heißt der Ordner `….partial`. `set -e` bricht beim ersten Fehler ab: Ein gescheiterter Lauf hinterlässt einen `.partial`-Ordner, das letzte gute Backup bleibt unberührt. `.partial`-Ordner löschen, nachdem du die Ursache geklärt hast.
+- Jeder Lauf schreibt in einen neuen Ordner `backups/proxavium-<Datum>-<Uhrzeit>-<Zufall>` und überschreibt nie ein älteres Backup. `mktemp -d` macht den Namen auch dann eindeutig, wenn automatisierte Läufe in derselben Sekunde starten (sonst würde `mv` den neuen Ordner *in* einen bestehenden verschieben), und legt ihn mit Modus `700` an. `umask` wirkt nur auf neu angelegte Dateien – eine vorhandene Datei behält beim Überschreiben ihre Rechte, das kann hier nicht passieren.
+- Bis beide Dateien vollständig sind, heißt der Ordner `partial.proxavium-…`. `set -e` bricht beim ersten Fehler ab: Ein gescheiterter Lauf hinterlässt einen `partial.`-Ordner, das letzte gute Backup bleibt unberührt. `partial.`-Ordner löschen, nachdem du die Ursache geklärt hast.
 - Das `-T` ist wichtig: Ohne legt Compose ein Terminal an und verfälscht den Binärdatenstrom. Die Klammern führen alles in einer Subshell aus, `umask` und `set -e` gelten in deiner Shell danach nicht weiter.
 - Gab es `backups/` schon, behält der Ordner seine Rechte; die Backup-Ordner darin sind in jedem Fall `700`. Kopien außer Haus genauso geschützt aufbewahren, alte Ordner selbst löschen.
 
@@ -356,7 +357,7 @@ Die Befehle laufen im Ordner mit deiner `docker-compose.yml`. `/data` wird direk
 Auf demselben oder einem neuen Server, mit deiner `docker-compose.yml` und `.env` (ein gesetzter `PROXAVIUM_SECRET_KEY` muss derselbe sein wie vorher). `B` auf den Backup-Ordner setzen, der zurückgespielt werden soll:
 
 ```bash
-B=backups/proxavium-20261208-120000
+B=backups/proxavium-20261208-120000-a1B2c3
 docker compose stop proxavium
 docker compose up -d --wait db
 docker compose exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < "$B/proxavium.sql"
@@ -374,7 +375,7 @@ Startet Proxavium mit einer Datenbank, die verschlüsselte Geheimnisse enthält,
 In einen Wegwerf-Stack unter anderem Projektnamen zurückspielen, und zwar in einer Kopie des Ordners, damit auch relative Bind Mounts woanders hinzeigen. `docker compose run` veröffentlicht keine Ports, das läuft also neben der Live-Installation:
 
 ```bash
-B=backups/proxavium-20261208-120000
+B=backups/proxavium-20261208-120000-a1B2c3
 mkdir -m 700 ~/pxv-restore-test && cp docker-compose.yml .env "$B"/proxavium.sql "$B"/proxavium-data.tgz ~/pxv-restore-test/
 cd ~/pxv-restore-test
 docker compose -p pxv-restore-test up -d --wait db
