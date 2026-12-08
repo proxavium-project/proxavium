@@ -19,6 +19,30 @@ class SecretError(Exception):
     pass
 
 
+# Cleared at startup when secret.key is missing although encrypted data exists (e.g. after an
+# incomplete restore): a fresh key would make the stored secrets unreadable for good.
+_may_generate = True
+
+
+def forbid_new_key(forbid: bool = True) -> bool:
+    """Forbid (or allow again) generating a key; returns the previous setting."""
+    global _may_generate
+    previous, _may_generate = not _may_generate, not forbid
+    return previous
+
+
+def key_source() -> str:
+    """Where the key comes from: "env", "file" or "" (none yet)."""
+    if env("PROXAVIUM_SECRET_KEY", "").strip():
+        return "env"
+    return "file" if (settings.data_dir / "secret.key").exists() else ""
+
+
+def reload_key() -> None:
+    """Forget the cached key so that the next use reads it again."""
+    _fernet.cache_clear()
+
+
 @lru_cache
 def _fernet() -> Fernet:
     key = env("PROXAVIUM_SECRET_KEY", "").strip()
@@ -26,6 +50,9 @@ def _fernet() -> Fernet:
         path = settings.data_dir / "secret.key"
         if path.exists():
             key = path.read_text().strip()
+        elif not _may_generate:
+            raise SecretError(_("secret.key fehlt, obwohl verschlüsselte Daten gespeichert sind – "
+                                "Datei aus der Sicherung zurückspielen oder PROXAVIUM_SECRET_KEY setzen."))
         else:
             settings.data_dir.mkdir(parents=True, exist_ok=True)
             key = Fernet.generate_key().decode()

@@ -46,6 +46,7 @@ document.addEventListener('alpine:init', () => {
       return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
     })(),
     lang: window.LANG || 'de',
+    repoUrl: 'https://github.com/proxavium-project/proxavium',
     view: 'dashboard',
     auth: { username: '', password: '', password2: '', totp: '' },
     totpStep: false,
@@ -638,6 +639,9 @@ document.addEventListener('alpine:init', () => {
       if (r.overall === 'bogus' || r.overall === 'mixed' || r.expiring) return { cls: r.overall === 'bogus' ? 'bad' : 'warn', title: 'DNSSEC (Zone ' + r.zone + '): ' + (r.message || this.dsBadge(r.overall).text) };
       return null;   // unsigned / not public: no icon, to keep the list calm
     },
+    // project website: German site for the German UI, English site otherwise
+    siteUrl() { return this.lang === 'de' ? 'https://proxavium.de' : 'https://proxavium.com'; },
+    siteHost() { return this.siteUrl().replace('https://', ''); },
     // problem of the other host checks (TLS, CAA, addresses, DANE) as a small badge in the host list
     hostShield(domain) {
       const r = this.ds.state && (this.ds.state.hosts || []).find(x => x.domain === domain);

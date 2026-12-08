@@ -19,7 +19,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from . import certs, checks, crowdsec, dnssec, events, health, nginx, notify
-from .crypto import _fernet as crypto_check
+from . import crypto, selfcheck
 from .crypto import decrypt, decrypt_json, encrypt, encrypt_json
 from .dns_providers import PROVIDERS, public_list
 from .config import env, settings
@@ -178,7 +178,7 @@ async def lifespan(app: FastAPI):
         raise RuntimeError(_("Datenbank nicht erreichbar"))
     _ensure_admin()
     settings.ensure_dirs()
-    crypto_check()  # create or verify the key for stored secrets
+    _check_secret_key()
     with session_scope() as db:
         i18n.set_language(get_settings(db).get("language", "de"))
         certs.migrate_lineages()
@@ -197,6 +197,25 @@ async def lifespan(app: FastAPI):
 
 
 VERSION = env("PROXAVIUM_VERSION", "dev")
+# Number of stored secrets that cannot be read because secret.key is missing (shown in the overview)
+secret_key_missing = 0
+
+
+def _check_secret_key() -> None:
+    """Create or verify the key for stored secrets - but never create a new key while encrypted
+    data exists, which happens after restoring the database without /data/secret.key."""
+    global secret_key_missing
+    crypto.reload_key()
+    if not crypto.key_source():
+        with session_scope() as db:
+            n = len(selfcheck.stored_secrets(db))
+        if n:
+            secret_key_missing = n
+            crypto.forbid_new_key()
+            log.error("secret.key is missing but %d stored secret(s) need it. Restore /data/secret.key from the "
+                      "backup or set PROXAVIUM_SECRET_KEY, then restart. No new key is generated.", n)
+            return
+    crypto._fernet()
 app = FastAPI(title="Proxavium", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None,
               openapi_url="/api/openapi.json")
 _openapi_cache: dict[str, dict] = {}
@@ -565,6 +584,7 @@ def status(_u: User = Depends(current_user), db: Session = Depends(get_db)):
     total = sum(len(srv) for objs in snap.values() for srv in objs.values())
     return {
         "version": VERSION,
+        "secret_key_missing": secret_key_missing,
         "nginx": {"running": nginx.nginx_pid() is not None, "pid": nginx.nginx_pid(),
                   "version": ".".join(map(str, nginx.nginx_version())), "stream_module": nginx.has_stream_module(),
                   "http3": nginx.has_http3(),

@@ -2,7 +2,7 @@
 
 # Proxavium – Beyond Reverse Proxy.
 
-*English · [Deutsch](README.de.md)*
+*English · [Deutsch](README.de.md) · Website: [proxavium.com](https://proxavium.com)*
 
 [![Build](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml/badge.svg)](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml) [![Image](https://img.shields.io/badge/image-ghcr.io%2Fproxavium--project%2Fproxavium-blue)](https://github.com/proxavium-project/proxavium/pkgs/container/proxavium) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -327,10 +327,50 @@ If you build the image yourself (`build: .`), use `docker compose build --pull -
 
 Back up the PostgreSQL database (all settings and the check history) and the `/data` volume. It holds the certificates and **`secret.key`**. Without that file the stored DNS API keys and 2FA secrets can no longer be decrypted. Alternatively set the key yourself (`PROXAVIUM_SECRET_KEY`) and keep it in your password manager. The logs in the separate `proxavium-logs` volume are optional. The nginx configuration is regenerated from the database at every start.
 
+Run the commands in the folder with your `docker-compose.yml`. `/data` is read straight from the running `proxavium` service, so the backup does not depend on volume names: those change with the Compose project name, and with bind mounts there is no volume at all. A command with a wrong volume name would not fail – Docker creates an empty volume for it and `tar` writes a valid but empty archive.
+
 ```bash
-docker compose exec db pg_dump -U proxavium proxavium > proxavium.sql
-docker run --rm -v proxavium_proxavium-data:/data -v "$PWD":/backup alpine tar czf /backup/proxavium-data.tgz /data
+docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > proxavium.sql
+docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > proxavium-data.tgz
+
+# check: should list secret.key (unless PROXAVIUM_SECRET_KEY is set) and one folder per Let's Encrypt certificate
+tar tzf proxavium-data.tgz | grep -E '^\./(secret\.key|letsencrypt/live/[^/]+/)$'
 ```
+
+`-T` matters: without it Compose allocates a terminal and corrupts the binary stream.
+
+### Restore
+
+On the same or a new server, with your `docker-compose.yml` and `.env` (an existing `PROXAVIUM_SECRET_KEY` must be the same as before):
+
+```bash
+docker compose stop proxavium
+docker compose up -d --wait db
+docker compose exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < proxavium.sql
+docker compose run --rm --no-deps -T --entrypoint tar proxavium xzf - -C /data < proxavium-data.tgz
+docker compose up -d
+docker compose exec proxavium python -m app.selfcheck
+```
+
+`app.selfcheck` verifies the restore: database schema, every stored secret decrypts with the current key, and every certificate has its files and its certbot renewal configuration. It exits with 1 if anything is missing.
+
+If Proxavium starts with a database that contains encrypted secrets but without `secret.key`, it does not create a new key. It shows a warning in the overview instead, so a later restore of the right key still works.
+
+### Testing a backup
+
+Restore into a throwaway stack under another project name, in a copy of the folder so that relative bind mounts point somewhere new as well. `docker compose run` publishes no ports, so this runs next to the live installation:
+
+```bash
+mkdir ~/pxv-restore-test && cp docker-compose.yml .env proxavium.sql proxavium-data.tgz ~/pxv-restore-test/
+cd ~/pxv-restore-test
+docker compose -p pxv-restore-test up -d --wait db
+docker compose -p pxv-restore-test exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < proxavium.sql
+docker compose -p pxv-restore-test run --rm --no-deps -T --entrypoint tar proxavium xzf - -C /data < proxavium-data.tgz
+docker compose -p pxv-restore-test run --rm --no-deps --entrypoint python proxavium -m app.selfcheck
+docker compose -p pxv-restore-test down -v
+```
+
+**Absolute bind mount paths** (e.g. `/srv/proxavium/data:/data`) in the copied `docker-compose.yml` still point to the live data – change them in the copy first, or the test overwrites your installation.
 
 ## How it works
 
