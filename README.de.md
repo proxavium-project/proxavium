@@ -330,14 +330,17 @@ Gesichert werden müssen die PostgreSQL-Datenbank (alle Einstellungen und der Pr
 Die Befehle laufen im Ordner mit deiner `docker-compose.yml`. `/data` wird direkt aus dem laufenden Dienst `proxavium` gelesen, die Sicherung hängt also nicht an Volume-Namen: Die ändern sich mit dem Compose-Projektnamen, und bei Bind Mounts gibt es gar kein Volume. Ein Befehl mit falschem Volume-Namen würde nicht scheitern – Docker legt dafür ein leeres Volume an, und `tar` schreibt ein gültiges, aber leeres Archiv.
 
 ```bash
-docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > proxavium.sql
-docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > proxavium-data.tgz
+(
+  umask 077   # enthält private Schlüssel, secret.key und Passwort-Hashes: nur für dich lesbar
+  docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > proxavium.sql
+  docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > proxavium-data.tgz
+)
 
 # Kontrolle: sollte secret.key zeigen (außer bei gesetztem PROXAVIUM_SECRET_KEY) und je Let's-Encrypt-Zertifikat einen Ordner
 tar tzf proxavium-data.tgz | grep -E '^\./(secret\.key|letsencrypt/live/[^/]+/)$'
 ```
 
-Das `-T` ist wichtig: Ohne legt Compose ein Terminal an und verfälscht den Binärdatenstrom.
+Das `-T` ist wichtig: Ohne legt Compose ein Terminal an und verfälscht den Binärdatenstrom. Die Klammern führen die Befehle in einer Subshell aus, die `umask` gilt danach also nicht weiter. Kopien außer Haus genauso geschützt aufbewahren.
 
 ### Wiederherstellen
 
@@ -361,7 +364,7 @@ Startet Proxavium mit einer Datenbank, die verschlüsselte Geheimnisse enthält,
 In einen Wegwerf-Stack unter anderem Projektnamen zurückspielen, und zwar in einer Kopie des Ordners, damit auch relative Bind Mounts woanders hinzeigen. `docker compose run` veröffentlicht keine Ports, das läuft also neben der Live-Installation:
 
 ```bash
-mkdir ~/pxv-restore-test && cp docker-compose.yml .env proxavium.sql proxavium-data.tgz ~/pxv-restore-test/
+mkdir -m 700 ~/pxv-restore-test && cp docker-compose.yml .env proxavium.sql proxavium-data.tgz ~/pxv-restore-test/
 cd ~/pxv-restore-test
 docker compose -p pxv-restore-test up -d --wait db
 docker compose -p pxv-restore-test exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < proxavium.sql
