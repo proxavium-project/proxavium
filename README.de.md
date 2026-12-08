@@ -2,7 +2,7 @@
 
 # Proxavium – Beyond Reverse Proxy.
 
-*Deutsch · [English](README.md)*
+*Deutsch · [English](README.md) · Website: [proxavium.de](https://proxavium.de)*
 
 [![Build](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml/badge.svg)](https://github.com/proxavium-project/proxavium/actions/workflows/docker.yml) [![Image](https://img.shields.io/badge/image-ghcr.io%2Fproxavium--project%2Fproxavium-blue)](https://github.com/proxavium-project/proxavium/pkgs/container/proxavium) [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -327,10 +327,50 @@ Wer das Image selbst baut (`build: .`), nimmt stattdessen `docker compose build 
 
 Gesichert werden müssen die PostgreSQL-Datenbank (alle Einstellungen und der Prüf-Verlauf) und das Volume `/data`. Darin liegen die Zertifikate und **`secret.key`**. Ohne diese Datei lassen sich die gespeicherten DNS-API-Schlüssel und 2FA-Secrets nicht mehr entschlüsseln. Alternativ legst du den Schlüssel selbst fest (`PROXAVIUM_SECRET_KEY`) und bewahrst ihn im Passwortmanager auf. Die Logs im eigenen Volume `proxavium-logs` sind optional. Die nginx-Konfiguration wird bei jedem Start aus der Datenbank neu erzeugt.
 
+Die Befehle laufen im Ordner mit deiner `docker-compose.yml`. `/data` wird direkt aus dem laufenden Dienst `proxavium` gelesen, die Sicherung hängt also nicht an Volume-Namen: Die ändern sich mit dem Compose-Projektnamen, und bei Bind Mounts gibt es gar kein Volume. Ein Befehl mit falschem Volume-Namen würde nicht scheitern – Docker legt dafür ein leeres Volume an, und `tar` schreibt ein gültiges, aber leeres Archiv.
+
 ```bash
-docker compose exec db pg_dump -U proxavium proxavium > proxavium.sql
-docker run --rm -v proxavium_proxavium-data:/data -v "$PWD":/backup alpine tar czf /backup/proxavium-data.tgz /data
+docker compose exec -T db pg_dump -U proxavium -d proxavium --clean --if-exists > proxavium.sql
+docker compose exec -T proxavium tar czf - -C /data --exclude=./logs . > proxavium-data.tgz
+
+# Kontrolle: sollte secret.key zeigen (außer bei gesetztem PROXAVIUM_SECRET_KEY) und je Let's-Encrypt-Zertifikat einen Ordner
+tar tzf proxavium-data.tgz | grep -E '^\./(secret\.key|letsencrypt/live/[^/]+/)$'
 ```
+
+Das `-T` ist wichtig: Ohne legt Compose ein Terminal an und verfälscht den Binärdatenstrom.
+
+### Wiederherstellen
+
+Auf demselben oder einem neuen Server, mit deiner `docker-compose.yml` und `.env` (ein gesetzter `PROXAVIUM_SECRET_KEY` muss derselbe sein wie vorher):
+
+```bash
+docker compose stop proxavium
+docker compose up -d --wait db
+docker compose exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < proxavium.sql
+docker compose run --rm --no-deps -T --entrypoint tar proxavium xzf - -C /data < proxavium-data.tgz
+docker compose up -d
+docker compose exec proxavium python -m app.selfcheck
+```
+
+`app.selfcheck` prüft die Wiederherstellung: Datenbankschema, ob sich jedes gespeicherte Geheimnis mit dem aktuellen Schlüssel entschlüsseln lässt und ob zu jedem Zertifikat die Dateien und die certbot-Erneuerungskonfiguration da sind. Fehlt etwas, endet es mit Exit-Code 1.
+
+Startet Proxavium mit einer Datenbank, die verschlüsselte Geheimnisse enthält, aber ohne `secret.key`, erzeugt es keinen neuen Schlüssel. Stattdessen erscheint eine Warnung in der Übersicht – so funktioniert das spätere Zurückspielen des richtigen Schlüssels noch.
+
+### Sicherung testen
+
+In einen Wegwerf-Stack unter anderem Projektnamen zurückspielen, und zwar in einer Kopie des Ordners, damit auch relative Bind Mounts woanders hinzeigen. `docker compose run` veröffentlicht keine Ports, das läuft also neben der Live-Installation:
+
+```bash
+mkdir ~/pxv-restore-test && cp docker-compose.yml .env proxavium.sql proxavium-data.tgz ~/pxv-restore-test/
+cd ~/pxv-restore-test
+docker compose -p pxv-restore-test up -d --wait db
+docker compose -p pxv-restore-test exec -T db psql -U proxavium -d proxavium -v ON_ERROR_STOP=1 -q < proxavium.sql
+docker compose -p pxv-restore-test run --rm --no-deps -T --entrypoint tar proxavium xzf - -C /data < proxavium-data.tgz
+docker compose -p pxv-restore-test run --rm --no-deps --entrypoint python proxavium -m app.selfcheck
+docker compose -p pxv-restore-test down -v
+```
+
+**Absolute Bind-Mount-Pfade** (z. B. `/srv/proxavium/data:/data`) in der kopierten `docker-compose.yml` zeigen weiterhin auf die Live-Daten – in der Kopie vorher ändern, sonst überschreibt der Test deine Installation.
 
 ## Wie es funktioniert
 

@@ -337,4 +337,6 @@ STRINGS = {
     "Entscheidung #{id}": "Decision #{id}",
     " (DNS-Challenge)": " (DNS challenge)",
     "Konfiguration wieder erfolgreich angewendet": "Configuration applied successfully again",
+    "secret.key fehlt, obwohl verschlüsselte Daten gespeichert sind – Datei aus der Sicherung zurückspielen oder PROXAVIUM_SECRET_KEY setzen.":
+        "secret.key is missing although encrypted data is stored – restore the file from the backup or set PROXAVIUM_SECRET_KEY.",
 }

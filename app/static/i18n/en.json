@@ -664,5 +664,14 @@
   "zertifikat": "certificate",
   "de-DE": "en-GB",
   "Helles Design": "Light theme",
-  "Dunkles Design": "Dark theme"
+  "Dunkles Design": "Dark theme",
+  "Über Proxavium": "About Proxavium",
+  "Quellcode": "Source code",
+  "Lizenz": "Licence",
+  "MIT – frei nutzbar, auch kommerziell": "MIT – free to use, including commercially",
+  "Fehler gefunden oder eine Idee? Am besten als Issue auf GitHub melden – mit Version und den passenden Zeilen aus dem Log.": "Found a bug or have an idea? Please open an issue on GitHub – with the version and the relevant log lines.",
+  "Issue melden": "Report an issue",
+  "Versionshinweise": "Release notes",
+  "Schlüssel für gespeicherte Geheimnisse fehlt": "Key for stored secrets is missing",
+  "In /data fehlt secret.key, obwohl {n} verschlüsselte Einträge gespeichert sind (DNS-Zugänge, 2FA, Benachrichtigungen, CrowdSec). Diese lassen sich erst wieder nutzen, wenn die Datei aus der Sicherung zurückgespielt oder PROXAVIUM_SECRET_KEY gesetzt und Proxavium neu gestartet ist. Ein neuer Schlüssel wird absichtlich nicht erzeugt.": "secret.key is missing in /data although {n} encrypted entries are stored (DNS credentials, 2FA, notifications, CrowdSec). They can only be used again once the file is restored from the backup or PROXAVIUM_SECRET_KEY is set and Proxavium is restarted. A new key is deliberately not generated."
 }

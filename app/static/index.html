@@ -39,6 +39,13 @@
       <button class="btn primary wide" x-text="screen === 'setup' ? 'Einrichten' : (totpStep ? 'Bestätigen' : 'Anmelden')"></button>
       <button type="button" class="btn ghost wide" x-show="totpStep" @click="cancelTotp()" style="margin-top:8px">Zurück</button>
     </form>
+    <footer class="auth-foot">
+      <a :href="siteUrl()" target="_blank" rel="noopener" x-text="siteHost()"></a>
+      <span aria-hidden="true">·</span>
+      <a :href="repoUrl" target="_blank" rel="noopener">GitHub</a>
+      <span aria-hidden="true">·</span>
+      <span>Open Source (MIT)</span>
+    </footer>
   </main>
 </template>
 
@@ -75,7 +82,11 @@
       <button type="button" class="flag" :class="lang === 'en' && 'active'" @click="setLang('en')" title="English" aria-label="English">
         <svg viewBox="0 0 60 30" aria-hidden="true"><clipPath id="uk"><rect width="60" height="30"/></clipPath><g clip-path="url(#uk)"><rect width="60" height="30" fill="#012169"/><path d="M0 0L60 30M60 0L0 30" stroke="#fff" stroke-width="6"/><path d="M0 0L60 30M60 0L0 30" stroke="#C8102E" stroke-width="2"/><path d="M30 0v30M0 15h60" stroke="#fff" stroke-width="10"/><path d="M30 0v30M0 15h60" stroke="#C8102E" stroke-width="6"/></g></svg>
       </button>
-      <span class="version" x-show="status && status.version" x-text="status && status.version" :title="'Proxavium ' + (status && status.version)"></span>
+      <a class="version" x-show="status && status.version" x-text="status && status.version" :href="repoUrl + '/releases'" target="_blank" rel="noopener" :title="'Proxavium ' + (status && status.version)"></a>
+    </div>
+    <div class="side-links">
+      <a :href="siteUrl()" target="_blank" rel="noopener" x-text="siteHost()"></a>
+      <a :href="repoUrl" target="_blank" rel="noopener">GitHub</a>
     </div>
   </aside>
 
@@ -119,6 +130,10 @@
             <pre class="code small" x-show="status.last_apply.ok === false" x-text="status.last_apply.message"></pre>
           </div>
 
+          <div class="card alert-card" x-show="status.secret_key_missing">
+            <h2>Schlüssel für gespeicherte Geheimnisse fehlt</h2>
+            <p x-text="t('In /data fehlt secret.key, obwohl {n} verschlüsselte Einträge gespeichert sind (DNS-Zugänge, 2FA, Benachrichtigungen, CrowdSec). Diese lassen sich erst wieder nutzen, wenn die Datei aus der Sicherung zurückgespielt oder PROXAVIUM_SECRET_KEY gesetzt und Proxavium neu gestartet ist. Ein neuer Schlüssel wird absichtlich nicht erzeugt.', {n: status.secret_key_missing})"></p>
+          </div>
           <div class="card alert-card" x-show="status.pending && status.pending.needed">
             <h2>Änderung noch nicht aktiv</h2>
             <p>Eine automatische Änderung konnte nginx noch nicht übernehmen. Proxavium versucht es selbstständig erneut
@@ -756,6 +771,20 @@
             </div>
           </template>
           <p class="muted small" x-show="!apiKeys.length">Noch kein Schlüssel angelegt.</p>
+        </div>
+        <div class="card">
+          <h2>Über Proxavium</h2>
+          <dl class="kv">
+            <dt>Version</dt><dd x-text="(status && status.version) || '–'"></dd>
+            <dt>Website</dt><dd><a :href="siteUrl()" target="_blank" rel="noopener" x-text="siteHost()"></a></dd>
+            <dt>Quellcode</dt><dd><a :href="repoUrl" target="_blank" rel="noopener">github.com/proxavium-project/proxavium</a></dd>
+            <dt>Lizenz</dt><dd>MIT – frei nutzbar, auch kommerziell</dd>
+          </dl>
+          <p class="hint">Fehler gefunden oder eine Idee? Am besten als Issue auf GitHub melden – mit Version und den passenden Zeilen aus dem Log.</p>
+          <div class="row gap">
+            <a class="btn small" :href="repoUrl + '/issues'" target="_blank" rel="noopener">Issue melden</a>
+            <a class="btn ghost small" :href="repoUrl + '/releases'" target="_blank" rel="noopener">Versionshinweise</a>
+          </div>
         </div>
       </div>
     </section>
