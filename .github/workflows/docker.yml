@@ -2,9 +2,14 @@ name: Docker image
 
 # Builds the image for amd64 and arm64 and publishes it to the GitHub Container Registry:
 #   push to main         -> :edge
-#   tag vX.Y.Z           -> :X.Y.Z, :X.Y, :latest
-#   weekly schedule      -> rebuilds the latest release (same tags), so the image picks up
-#                           security updates of nginx:stable and Debian without a new release
+#   tag vX.Y.Z           -> :X.Y.Z, :X.Y, :latest and the immutable :X.Y.Z-YYYYMMDD
+#   weekly schedule      -> rebuilds the latest release (same tags plus a new :X.Y.Z-YYYYMMDD),
+#                           so the image picks up security updates of nginx:stable and Debian
+#                           without a new release
+#
+# Tests and build always use the same commit: the "what" job resolves it first, the test
+# workflow checks out exactly that ref, and only then is the image built from it.
+# All actions are pinned to commit SHAs (supply chain); Dependabot keeps the pins current.
 on:
   push:
     branches: [main]
@@ -24,15 +29,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tests:
-    uses: ./.github/workflows/tests.yml
-
-  image:
-    needs: tests
+  what:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: write
+    outputs:
+      ref: ${{ steps.what.outputs.ref }}
+      version: ${{ steps.what.outputs.version }}
+      release: ${{ steps.what.outputs.release }}
+      date: ${{ steps.what.outputs.date }}
     steps:
       - name: Determine what to build
         id: what
@@ -50,54 +53,154 @@ jobs:
                       | head -n1 | sed 's#.*refs/tags/##')
           fi
           if [ -n "$release" ]; then
-            echo "ref=refs/tags/$release" >> "$GITHUB_OUTPUT"
+            # resolve the tag to its commit once: tests and build then use that exact SHA,
+            # so a tag moved in between cannot make them diverge
+            out=$(git ls-remote "https://github.com/$REPO" "refs/tags/$release^{}" "refs/tags/$release")
+            sha=$(echo "$out" | grep '\^{}' | head -n1 | cut -f1)   # annotated tag: the commit it points at
+            [ -n "$sha" ] || sha=$(echo "$out" | head -n1 | cut -f1)
+            echo "ref=$sha" >> "$GITHUB_OUTPUT"
             echo "version=${release#v}" >> "$GITHUB_OUTPUT"
           else
             echo "ref=${{ github.sha }}" >> "$GITHUB_OUTPUT"
             echo "version=edge" >> "$GITHUB_OUTPUT"
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "Building ${release:-main (edge)}"
+          echo "date=$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
+          echo "Building ${release:-main (edge)} (${sha:-${{ github.sha }}})"
 
-      - uses: actions/checkout@v4
+  tests:
+    needs: what
+    uses: ./.github/workflows/tests.yml
+    with:
+      ref: ${{ needs.what.outputs.ref }}
+
+  scan-source:
+    # release gate, part 1: dependencies and repository are scanned on exactly the commit
+    # that the image job builds afterwards (the weekly security.yml stays as monitoring)
+    needs: what
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          ref: ${{ steps.what.outputs.ref }}
+          ref: ${{ needs.what.outputs.ref }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
+        with:
+          inputs: requirements.txt
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
 
-      - uses: docker/setup-qemu-action@v3
-      - uses: docker/setup-buildx-action@v3
+  image:
+    needs: [what, tests, scan-source]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.what.outputs.ref }}
 
-      - uses: docker/login-action@v3
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ghcr.io/${{ github.repository }}
           flavor: latest=false
           tags: |
-            type=raw,value=edge,enable=${{ steps.what.outputs.release == '' }}
-            type=semver,pattern={{version}},value=${{ steps.what.outputs.release }},enable=${{ steps.what.outputs.release != '' }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ steps.what.outputs.release }},enable=${{ steps.what.outputs.release != '' }}
-            type=raw,value=latest,enable=${{ steps.what.outputs.release != '' }}
+            type=raw,value=edge,enable=${{ needs.what.outputs.release == '' }}
+            type=semver,pattern={{version}},value=${{ needs.what.outputs.release }},enable=${{ needs.what.outputs.release != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.what.outputs.release }},enable=${{ needs.what.outputs.release != '' }}
+            type=raw,value=latest,enable=${{ needs.what.outputs.release != '' }}
+            type=raw,value=${{ needs.what.outputs.version }}-${{ needs.what.outputs.date }},enable=${{ needs.what.outputs.release != '' }}
           labels: |
             org.opencontainers.image.title=Proxavium
             org.opencontainers.image.description=Self-hosted edge management platform: NGINX reverse proxy, certificates, DNS/TLS monitoring
             org.opencontainers.image.licenses=MIT
-            org.opencontainers.image.version=${{ steps.what.outputs.version }}
+            org.opencontainers.image.version=${{ needs.what.outputs.version }}
 
-      - uses: docker/build-push-action@v6
+      # Release gate, part 2: build ONE candidate for both platforms, scan exactly those
+      # digests, and only then move the real tags onto the scanned index - never rebuild.
+      # The candidate tag is visible in GHCR but is not a release tag.
+      - name: Build candidate
+        id: candidate
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: .
           platforms: linux/amd64,linux/arm64
           pull: true                  # always build on the current nginx:stable
           push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          tags: ${{ env.IMAGE }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: PROXAVIUM_VERSION=${{ steps.what.outputs.version }}
+          build-args: PROXAVIUM_VERSION=${{ needs.what.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
+
+      - name: Resolve platform digests
+        id: platforms
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          raw=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST")
+          for arch in amd64 arm64; do
+            # attestation manifests carry platform "unknown" and are never selected here
+            d=$(jq -er --arg a "$arch" \
+                '[.manifests[] | select(.platform.os == "linux" and
+                 .platform.architecture == $a) | .digest] |
+                 if length == 1 then .[0] else error("platform") end' <<< "$raw")
+            echo "$arch=$d" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Scan amd64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ steps.platforms.outputs.amd64 }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Scan arm64
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}@${{ steps.platforms.outputs.arm64 }}
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Promote scanned index
+        env:
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            [ -n "$tag" ] || continue
+            docker buildx imagetools create --tag "$tag" "$IMAGE@$DIGEST"
+            # the tag must point at exactly the scanned index (raw manifest hash = digest)
+            actual="sha256:$(docker buildx imagetools inspect --raw "$tag" | sha256sum | cut -d" " -f1)"
+            test "$actual" = "$DIGEST"
+            echo "released $tag -> $actual"
+          done <<< "$TAGS"

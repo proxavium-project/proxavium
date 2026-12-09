@@ -21,6 +21,13 @@ from app.config import settings  # noqa: E402
 
 @pytest.fixture()
 def db():
+    # a session leaked by a failing test would block drop_all forever ("idle in transaction"):
+    # terminate every other connection first; pool_pre_ping heals the engine pool afterwards
+    with dbm.engine.connect() as c:
+        c.exec_driver_sql("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                          "WHERE datname = current_database() AND pid <> pg_backend_pid() "
+                          "AND usename = current_user")   # own role only: monitoring tools may be superuser
+        c.rollback()
     dbm.Base.metadata.drop_all(dbm.engine)
     dbm.init_db()
     settings.ensure_dirs()

@@ -54,8 +54,11 @@ def htpasswd_hash(password: str) -> str:
 
 
 # --------------------------------------------------------------------------- Sessions
-def _token_hash(token: str) -> str:
+def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
+
+
+_token_hash = token_hash  # internal alias
 
 
 def create_session(db: Session, user: User) -> str:
@@ -132,6 +135,10 @@ def _user_from_api_key(request: Request, db: Session, key: str) -> User:
 
 # --------------------------------------------------------------------------- Brute-force throttle
 class LoginThrottle:
+    """Each attempt is counted *before* the password check (``hit``), so that parallel requests
+    cannot slip past the limit between check and booking. A successful attempt is released again
+    with ``undo`` (or ``reset``)."""
+
     def __init__(self, max_attempts: int = 5, window: int = 300) -> None:
         self.max, self.window = max_attempts, window
         self.fails: dict[str, deque] = defaultdict(deque)
@@ -146,6 +153,22 @@ class LoginThrottle:
     def blocked(self, key: str) -> bool:
         with self.lock:
             return len(self._prune(key)) >= self.max
+
+    def hit(self, key: str) -> bool:
+        """Books an attempt. False: limit reached, do not even try the password."""
+        with self.lock:
+            q = self._prune(key)
+            if len(q) >= self.max:
+                return False
+            q.append(time.time())
+            return True
+
+    def undo(self, key: str) -> None:
+        """Releases the most recently booked attempt (the attempt was legitimate)."""
+        with self.lock:
+            q = self._prune(key)
+            if q:
+                q.pop()
 
     def fail(self, key: str) -> None:
         with self.lock:
@@ -212,7 +235,15 @@ def new_recovery_codes(n: int = 10) -> tuple[list[str], list[str]]:
 def verify_second_factor(user: User, code: str) -> str | None:
     """Verifies a TOTP code or a recovery code and consumes it.
     Returns "totp", "recovery" or None. The caller must commit."""
+    from sqlalchemy.orm import Session as OrmSession
+
     from .crypto import decrypt
+    # Lock the row: without it two parallel requests could both consume the same code
+    # (replay within the time window). The lock is released with the caller's commit/rollback.
+    db = OrmSession.object_session(user)
+    if db is not None:
+        db.execute(select(User).where(User.id == user.id).with_for_update())
+        db.refresh(user)
     if not user.totp_enabled or not user.totp_secret:
         return None
     step = totp_match_step(decrypt(user.totp_secret), code)

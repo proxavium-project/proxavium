@@ -8,6 +8,15 @@ from app.config import settings
 from app.db import Certificate, DnsCredential
 
 
+@pytest.fixture(autouse=True)
+def english():
+    """The assertions below use the English messages."""
+    from app import i18n
+    i18n.set_language("en")
+    yield
+    i18n.set_language("de")
+
+
 @pytest.fixture()
 def key_aside():
     """Temporarily remove secret.key (as after restoring an empty /data)."""

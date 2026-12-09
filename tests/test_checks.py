@@ -345,14 +345,14 @@ def test_channels_api_and_dispatch(db, receiver):
         client.headers["X-Proxavium"] = "1"
         client.post("/api/auth/login", json={"username": "anna", "password": "passwort123"})
         r = client.post("/api/notify/channels", json={"type": "webhook", "name": "Hook", "kinds": ["tls", "nginx"],
-                                                      "config": {"url": receiver + "/api"}, "secrets": {"token": "geheim"}})
+                                                      "secrets": {"url": receiver + "/api", "token": "geheim"}})
         assert r.status_code == 200, r.text
         cid = r.json()["id"]
         listed = client.get("/api/notify/channels").json()["channels"]
-        assert listed[0]["secret_set"] == {"token": True} and "secret" not in listed[0] and "geheim" not in r.text
-        # update without secret -> secret is kept
-        r = client.put(f"/api/notify/channels/{cid}", json={"type": "webhook", "name": "Hook 2", "kinds": ["tls"],
-                                                             "config": {"url": receiver + "/api"}})
+        assert listed[0]["secret_set"] == {"url": True, "token": True} and "secret" not in listed[0] \
+            and "geheim" not in r.text and receiver not in r.text    # the URL itself is a secret now
+        # update without secrets -> secrets are kept
+        r = client.put(f"/api/notify/channels/{cid}", json={"type": "webhook", "name": "Hook 2", "kinds": ["tls"]})
         assert r.json()["channels"][0]["name"] == "Hook 2" and r.json()["channels"][0]["secret_set"]["token"]
         assert client.post(f"/api/notify/channels/{cid}/test").json() == {"ok": True}
         assert Receiver.got[-1][1]["Authorization"] == "Bearer geheim"

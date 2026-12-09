@@ -26,14 +26,18 @@ def test_totp_accepts_current_and_rejects_replay(db):
     u, _ = make_user(db, secret)
     code = pyotp.TOTP(secret).now()
     assert verify_second_factor(u, code) == "totp"
+    db.commit()   # the row lock in verify_second_factor re-reads committed state, like the API does per request
     assert verify_second_factor(u, code) is None          # same code again -> rejected
+    db.commit()
     assert verify_second_factor(u, pyotp.TOTP(secret).at(time.time() + 30)) == "totp"  # next window ok
+    db.commit()
     assert verify_second_factor(u, "000000") is None
 
 
 def test_recovery_code_single_use_and_tolerant_format(db):
     u, codes = make_user(db, pyotp.random_base32())
     assert verify_second_factor(u, " " + codes[3].upper().replace("-", "") + " ") == "recovery"
+    db.commit()
     assert verify_second_factor(u, codes[3]) is None
     assert len(u.recovery_codes) == 9
 

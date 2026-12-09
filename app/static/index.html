@@ -773,6 +773,30 @@
           <p class="muted small" x-show="!apiKeys.length">Noch kein Schlüssel angelegt.</p>
         </div>
         <div class="card">
+          <h2>Konfiguration exportieren und importieren</h2>
+          <p class="hint">Für Umzüge, Staging → Produktion oder als Stand vor großen Änderungen. Die Datensicherung für den Notfall (Datenbank und <code>/data</code>) beschreibt das README.</p>
+          <div class="row gap"><button class="btn" @click="openCfgExport()">Exportieren …</button></div>
+          <h3 class="sub">Importieren</h3>
+          <label>Exportdatei<input id="cfg-file" type="file" accept=".json,application/json" @change="xfer.file = $event.target.files[0]; xfer.error = ''"></label>
+          <label>Passphrase <span class="muted small">(nur bei Dateien mit Geheimnissen)</span>
+            <input type="password" x-model="xfer.passphrase" autocomplete="off" :class="xfer.needPass && 'invalid'"></label>
+          <div class="alert error" x-show="xfer.error" x-text="xfer.error"></div>
+          <div class="row gap"><button class="btn" :disabled="!xfer.file || xfer.busy" @click="cfgUpload()" x-text="xfer.busy ? 'Prüfe …' : 'Datei prüfen'"></button></div>
+          <p class="hint">Vor dem Übernehmen siehst du, was sich ändert, und nginx prüft den neuen Stand. Erst dann wird etwas gespeichert.</p>
+          <template x-if="xfer.snapshots.length">
+            <div>
+              <h3 class="sub">Stand vor früheren Importen</h3>
+              <p class="hint">Vor jedem Import legt Proxavium automatisch eine Sicherung an (die letzten 5, verschlüsselt mit dem Schlüssel dieser Installation).</p>
+              <ul class="plain">
+                <template x-for="s in xfer.snapshots" :key="s.name">
+                  <li class="row between"><span x-text="snapshotDate(s)"></span>
+                    <button class="btn small ghost" @click="openRestore(s)">Wiederherstellen …</button></li>
+                </template>
+              </ul>
+            </div>
+          </template>
+        </div>
+        <div class="card">
           <h2>Über Proxavium</h2>
           <dl class="kv">
             <dt>Version</dt><dd x-text="(status && status.version) || '–'"></dd>
@@ -829,6 +853,8 @@
                 </label>
                 <div class="row gap between"><div class="field-label">Ziel-Server</div>
                   <label class="inline">Protokoll zum Backend <select x-model="form.upstream_scheme"><option value="http">HTTP</option><option value="https">HTTPS</option></select></label></div>
+                <label class="check" x-show="form.upstream_scheme === 'https'"><input type="checkbox" x-model="form.upstream_verify"> TLS-Zertifikat des Backends prüfen
+                  <span class="hint">Prüft das Zertifikat gegen die öffentlichen Zertifizierungsstellen (auch bei den Health-Checks). Für Backends mit selbst signiertem Zertifikat ausgeschaltet lassen.</span></label>
                 <div class="servers">
                   <div class="server-row head stream-cols"><span>Adresse (host:port)</span><span>Gewicht</span><span>Backup</span><span></span></div>
                   <template x-for="(s, i) in form.servers" :key="i">
@@ -1293,6 +1319,169 @@
       </form>
     </template>
 
+    <!-- ------------------------------------------------ configuration export -->
+    <template x-if="modal === 'cfgExport'">
+      <form class="modal" @submit.prevent="doCfgExport()">
+        <header><h2>Konfiguration exportieren</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <p>Enthalten sind Proxy-Hosts, Weiterleitungen, Streams, Zugriffslisten, Zertifikate, DNS-Zugänge, Benachrichtigungskanäle und Einstellungen. Die Datei ist lesbares JSON und eignet sich auch zum Vergleichen oder Versionieren.</p>
+          <label class="check"><input type="checkbox" x-model="form.include_secrets"> Geheimnisse und Zertifikate einschließen
+            <span class="hint">DNS-Zugangsdaten, Kanal-Passwörter, Passwörter der Zugriffslisten, CrowdSec-Passwort, private Schlüssel und certbot-Konten – verschlüsselt mit einer Passphrase. Ohne diese Option entsteht eine Datei, die du gefahrlos weitergeben kannst.</span></label>
+          <template x-if="form.include_secrets">
+            <div>
+              <div class="grid2 tight">
+                <label>Passphrase<input type="password" x-model="form.passphrase" required minlength="12" autocomplete="new-password"></label>
+                <label>Passphrase wiederholen<input type="password" x-model="form.passphrase2" required autocomplete="new-password"></label>
+              </div>
+              <label class="check"><input type="checkbox" x-model="form.include_users"> Benutzer einschließen
+                <span class="hint">Mit Passwort-Hashes und 2FA. Beim Import werden vorhandene Benutzer nie gelöscht.</span></label>
+              <div class="alert warn">
+                <strong>Ohne Passphrase lässt sich die Datei nicht mehr entschlüsseln.</strong> Bewahre sie getrennt von der Datei auf, z. B. im Passwortmanager.
+                <label>Zur Bestätigung dein Proxavium-Passwort<input type="password" x-model="form.password" required autocomplete="current-password"></label>
+                <label x-show="twofa.enabled">2FA-Code<input x-model="form.totp" autocomplete="one-time-code" class="code-input" :required="twofa.enabled"></label>
+              </div>
+            </div>
+          </template>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Schließen</button>
+          <button class="btn primary" :disabled="saving">Herunterladen</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ configuration import -->
+    <template x-if="modal === 'cfgImport' && xfer.plan">
+      <form class="modal wide" @submit.prevent="cfgApply()">
+        <header><h2>Import prüfen</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <template x-if="!xfer.result">
+            <div>
+              <p class="muted small">
+                <span x-text="t('Export von {instance}, {date}, Proxavium {version}', {instance: xfer.plan.source.instance || '?', date: certDate(xfer.plan.source.created_at), version: xfer.plan.source.proxavium_version || '?'})"></span><br>
+                <span x-show="xfer.plan.source.contains && xfer.plan.source.contains.secrets">Mit Geheimnissen und Zertifikaten.</span>
+                <span x-show="!(xfer.plan.source.contains && xfer.plan.source.contains.secrets)">Ohne Geheimnisse – vorhandene Zugangsdaten gleichnamiger Einträge bleiben erhalten.</span>
+                <span x-show="xfer.plan.source.contains && xfer.plan.source.contains.users">Mit Benutzern.</span>
+              </p>
+              <div class="radio-list">
+                <label class="radio" :class="xfer.opts.mode === 'merge' && 'active'">
+                  <input type="radio" name="mode" value="merge" :checked="xfer.opts.mode === 'merge'" @change="cfgMode('merge')">
+                  <span><strong>Zusammenführen</strong><br><span class="hint">Neue Einträge kommen hinzu. Bei Konflikten entscheidest du je Eintrag. Was nur hier existiert, bleibt.</span></span>
+                </label>
+                <label class="radio" :class="xfer.opts.mode === 'replace' && 'active'">
+                  <input type="radio" name="mode" value="replace" :checked="xfer.opts.mode === 'replace'" @change="cfgMode('replace')">
+                  <span><strong>Ersetzen</strong><br><span class="hint">Der Stand aus der Datei ersetzt die Konfiguration. Was nur hier existiert, wird entfernt. Benutzer werden nie gelöscht.</span></span>
+                </label>
+              </div>
+              <label class="check"><input type="checkbox" x-model="xfer.opts.include_settings" @change="cfgReplan()"> Einstellungen übernehmen
+                <span class="hint">Let's-Encrypt-Konto, Standardverhalten, DNS- und TLS-Prüfungen, CrowdSec, Sprache.</span></label>
+              <label class="check" x-show="xfer.plan.source.contains && xfer.plan.source.contains.users"><input type="checkbox" x-model="xfer.opts.include_users" @change="cfgReplan()"> Benutzer übernehmen</label>
+              <label class="check" x-show="!(xfer.plan.source.contains && xfer.plan.source.contains.certificates)"><input type="checkbox" x-model="xfer.opts.request_certs" @change="cfgReplan()"> Let's-Encrypt-Zertifikate ohne Material anschließend neu anfordern
+                <span class="hint">Nur sinnvoll, wenn die Domains schon auf diesen Server zeigen. Let's Encrypt begrenzt, wie oft dasselbe Zertifikat ausgestellt werden darf.</span></label>
+
+              <h3 class="sub">Änderungen <span class="muted small" x-show="xfer.planBusy">– wird neu berechnet …</span></h3>
+              <table class="table compact">
+                <thead><tr><th></th><th>Neu</th><th>Ersetzt</th><th>Geändert</th><th>Lokal behalten</th><th>Unverändert</th><th>Entfernt</th></tr></thead>
+                <tbody>
+                  <template x-for="r in cfgRows()" :key="r.e">
+                    <tr><td x-text="cfgEntity(r.e)"></td><td x-text="r.add || ''"></td><td x-text="r.replace || ''"></td><td x-text="r.update || ''"></td>
+                      <td x-text="r.keep || ''"></td><td x-text="r.same || ''" class="muted"></td><td :class="r.remove && 'bad'" x-text="r.remove || ''"></td></tr>
+                  </template>
+                </tbody>
+              </table>
+
+              <template x-if="xfer.plan.conflicts.length">
+                <div>
+                  <h3 class="sub" x-text="t('Konflikte ({n})', {n: xfer.plan.conflicts.length})"></h3>
+                  <div class="row gap"><button type="button" class="btn small ghost" @click="cfgDecideAll('keep')">Alle lokal behalten</button>
+                    <button type="button" class="btn small ghost" @click="cfgDecideAll('import')">Alle aus der Datei</button></div>
+                  <table class="table compact">
+                    <thead><tr><th></th><th>Hier</th><th>In der Datei</th><th></th></tr></thead>
+                    <tbody>
+                      <template x-for="c in xfer.plan.conflicts" :key="c.id">
+                        <tr><td><strong x-text="c.label"></strong><br><span class="muted small" x-text="cfgEntity(c.entity)"></span>
+                          <template x-if="c.fields.length"><div class="small" x-text="t('Unterschied: {fields}', {fields: cfgFields(c)})"></div></template></td>
+                          <td class="small" x-text="c.local"></td><td class="small" x-text="c.imported"></td>
+                          <td><select class="decision" :value="cfgDecision(c)" @change="xfer.opts.decisions[c.id] = $event.target.value; cfgReplan()">
+                            <option value="keep">Lokal behalten</option><option value="import">Aus der Datei</option></select></td></tr>
+                      </template>
+                    </tbody>
+                  </table>
+                </div>
+              </template>
+
+              <template x-if="xfer.plan.warnings.length">
+                <div class="alert warn"><strong>Hinweise</strong>
+                  <ul class="plain small"><template x-for="w in xfer.plan.warnings"><li x-text="w"></li></template></ul></div>
+              </template>
+              <div class="alert ok" x-show="xfer.plan.nginx.ok">nginx hat den neuen Stand geprüft: Konfiguration gültig.</div>
+              <div class="alert error" x-show="!xfer.plan.nginx.ok"><strong>nginx lehnt den neuen Stand ab – so lässt er sich nicht übernehmen.</strong>
+                <pre class="code small" x-text="xfer.plan.nginx.error"></pre></div>
+
+              <div class="alert" :class="xfer.opts.mode === 'replace' ? 'warn' : ''">
+                <span x-show="xfer.opts.mode === 'replace'">Die aktuelle Konfiguration wird ersetzt. Vorher legt Proxavium automatisch eine Sicherung an, mit der du den Import rückgängig machen kannst.</span>
+                <span x-show="xfer.opts.mode !== 'replace'">Vorher legt Proxavium automatisch eine Sicherung an, mit der du den Import rückgängig machen kannst.</span>
+                <label>Zur Bestätigung dein Proxavium-Passwort<input type="password" x-model="form.password" required autocomplete="current-password"></label>
+                <label x-show="twofa.enabled">2FA-Code<input x-model="form.totp" autocomplete="one-time-code" class="code-input" :required="twofa.enabled"></label>
+              </div>
+            </div>
+          </template>
+          <template x-if="xfer.result">
+            <div>
+              <div class="alert ok">Import übernommen. Die Sicherung des vorherigen Stands findest du unter „Stand vor früheren Importen“.</div>
+              <div class="alert warn" x-show="(xfer.result.selfcheck || []).some(l => l.startsWith('FAIL'))">Die Prüfung nach dem Import meldet Probleme – Details unten.</div>
+              <template x-if="xfer.result.warnings.length">
+                <div class="alert warn"><strong>Hinweise</strong>
+                  <ul class="plain small"><template x-for="w in xfer.result.warnings"><li x-text="w"></li></template></ul></div>
+              </template>
+              <h3 class="sub">Prüfung nach dem Import</h3>
+              <pre class="code small" x-text="(xfer.result.selfcheck || []).join('\n')"></pre>
+            </div>
+          </template>
+          <div class="alert error pre" x-show="formError" x-text="formError"></div>
+          <pre class="code small" x-show="nginxError" x-text="nginxError"></pre>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()" x-text="xfer.result ? 'Schließen' : 'Abbrechen'"></button>
+          <button class="btn primary" :class="xfer.opts.mode === 'replace' && 'danger-solid'" x-show="!xfer.result"
+                  :disabled="saving || xfer.planBusy || !xfer.plan.nginx.ok"
+                  x-text="saving ? 'Übernehme …' : (xfer.opts.mode === 'replace' ? 'Konfiguration ersetzen' : 'Zusammenführen')"></button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ restore snapshot -->
+    <template x-if="modal === 'cfgRestore'">
+      <form class="modal" @submit.prevent="doRestore()">
+        <header><h2>Stand vor dem Import wiederherstellen</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <template x-if="!xfer.result">
+            <div>
+              <p x-text="t('Die Konfiguration wird auf den Stand vom {date} zurückgesetzt. Was seitdem angelegt wurde, wird entfernt; Benutzer werden nicht gelöscht.', {date: snapshotDate(form.snapshot)})"></p>
+              <div class="alert warn">
+                <label>Zur Bestätigung dein Proxavium-Passwort<input type="password" x-model="form.password" required autocomplete="current-password"></label>
+                <label x-show="twofa.enabled">2FA-Code<input x-model="form.totp" autocomplete="one-time-code" class="code-input" :required="twofa.enabled"></label>
+              </div>
+            </div>
+          </template>
+          <template x-if="xfer.result">
+            <div>
+              <div class="alert ok">Wiederhergestellt.</div>
+              <div class="alert warn" x-show="(xfer.result.selfcheck || []).some(l => l.startsWith('FAIL'))">Die Prüfung nach dem Import meldet Probleme – Details unten.</div>
+              <pre class="code small" x-text="(xfer.result.selfcheck || []).join('\n')"></pre>
+            </div>
+          </template>
+          <div class="alert error pre" x-show="formError" x-text="formError"></div>
+          <pre class="code small" x-show="nginxError" x-text="nginxError"></pre>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Schließen</button>
+          <button class="btn danger-solid" x-show="!xfer.result" :disabled="saving" x-text="saving ? 'Stelle wieder her …' : 'Wiederherstellen'"></button>
+        </footer>
+      </form>
+    </template>
+
     <!-- ------------------------------------------------ CrowdSec connection -->
     <template x-if="modal === 'crowdsec'">
       <form class="modal" @submit.prevent="saveCsConfig()">
@@ -1433,11 +1622,14 @@
                 <label>Absender<input x-model="form.config.sender" placeholder="proxavium@example.org"></label>
               </div>
               <label>Empfänger<input x-model="form.config.recipients" required placeholder="admin@example.org, zweiter@example.org"></label>
+              <label class="check"><input type="checkbox" x-model="form.config.verify_tls"> TLS-Zertifikat des Servers prüfen
+                <span class="hint">Nur für interne Server mit selbst signiertem Zertifikat ausschalten.</span></label>
             </div>
           </template>
           <template x-if="form.type === 'webhook'">
             <div>
-              <label>Adresse<input x-model="form.config.url" required placeholder="https://n8n.example.org/webhook/proxavium" spellcheck="false"></label>
+              <label>Adresse<input type="password" x-model="form.secrets.url" :placeholder="form.secret_set.url ? 'gespeichert – leer lassen, um nichts zu ändern' : 'https://n8n.example.org/webhook/proxavium'" :required="!form.secret_set.url" autocomplete="new-password" spellcheck="false">
+                <span class="hint">Wird verschlüsselt gespeichert – Webhook-Adressen enthalten oft ein Zugriffsgeheimnis.</span></label>
               <label>Bearer-Token (optional)<input type="password" x-model="form.secrets.token" :placeholder="form.secret_set.token ? 'gespeichert' : ''" autocomplete="new-password"></label>
               <pre class="code small">POST application/json
 {"source":"proxavium","event":"tls","subject":"cs1.example.org","status":"mismatch",

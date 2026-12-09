@@ -1,4 +1,4 @@
-# Stream #{{ s.id }}: Port {{ s.listen_port }}/{{ s.protocol }}{% if s.comment %} – {{ s.comment | replace("\n", " ") }}{% endif %}
+# Stream #{{ s.id }}: Port {{ s.listen_port }}/{{ s.protocol }}{% if s.comment %} – {{ s.comment | replace("\r", " ") | replace("\n", " ") }}{% endif %}
 
 upstream proxavium_stream_{{ s.id }} {
 {% if s.lb_method == "least_conn" %}
@@ -29,11 +29,12 @@ server {
     proxy_pass proxavium_stream_{{ s.id }};
     proxy_connect_timeout 10s;
     proxy_timeout {{ s.proxy_timeout }}s;
-{% if acl and acl.rules %}
+{% if acl %}
 {% for r in acl.rules %}
     {{ r.action }} {{ r.address }};
 {% endfor %}
-{% if acl.default_action == "deny" %}
+{% if acl.default_action == "deny" or not acl.rules %}
+    {% if not acl.rules %}# the assigned access list has no IP rules (users do not protect TCP/UDP) – fail closed{% endif %}
     deny all;
 {% endif %}
 {% endif %}

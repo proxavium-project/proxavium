@@ -31,13 +31,15 @@ Everything ships in one Docker Compose stack: nginx, the web interface and Postg
   - Detail view with domains, validity, issuer, key type, fingerprints and the complete chain, including a check whether the chain is complete and the key matches.
   - Export as `fullchain.pem`, `cert.pem`, `chain.pem`, `privkey.pem`, as a bundle (key + chain, e.g. for HAProxy) or as **PFX/PKCS#12** with a password. PFX is available in modern (AES-256) or legacy Windows (3DES) flavour.
   - Exporting the private key requires re-entering the password and, if enabled, the 2FA code. Every export is written to the audit log.
+- **Verified backend TLS (optional):** for HTTPS backends Proxavium can check the backend certificate against the public certificate authorities (`proxy_ssl_verify`, also used by the health checks). Off by default, so self-signed backends keep working.
 - **HTTP/3 (QUIC)** per host. Proxavium detects on its own whether the nginx in the image supports it.
 - **Upload your own certificates.** Proxavium verifies that key and certificate match and reads domains and expiry date.
-- **Access lists:** IP rules (allow/deny, CIDR) and users with passwords (basic auth, bcrypt). Both can be combined as "IP **and** password" or "IP **or** password".
+- **Access lists:** IP rules (allow/deny, CIDR) and users with passwords (basic auth, bcrypt). Both can be combined as "IP **and** password" or "IP **or** password". They also protect redirect hosts, and a list that loses all its entries locks the hosts behind it instead of opening them (fail closed).
 - **TCP/UDP streams** with load balancing, health checks and IP rules, e.g. for databases, MQTT, SSH or DNS.
 - **Safe apply:** every change is validated with `nginx -t` first. If nginx rejects it, the database change is rolled back as well and the error is shown right in the form. If the reload itself fails (e.g. because a port is in use), Proxavium restores the previous configuration automatically.
 - **Custom nginx directives** per host for special cases, validated the same way.
 - **Logs and audit log:** access and error log per host, stream log and a change log (who changed what, when). Log files are rotated automatically.
+- **Export and import of the whole configuration** as JSON, optionally with secrets, certificates and users (encrypted with a passphrase). Import with preview incl. `nginx -t`, mode *merge* (decide each conflict) or *replace*, automatic snapshot before each import that can be restored with one click.
 - **Two-factor authentication (TOTP)** with any authenticator app, plus recovery codes. Another admin can reset 2FA if a phone is lost.
 - **Multiple users** with login. Passwords are hashed with scrypt, sessions are server-side. CSRF protection and a brute-force throttle are included.
 - **German and English**, light and dark theme.
@@ -46,7 +48,7 @@ Everything ships in one Docker Compose stack: nginx, the web interface and Postg
   - A log processor container reads the nginx logs and reports attacks to your central LAPI, e.g. on OPNsense.
   - On the **CrowdSec** page in the GUI you can report IPs or networks manually (like `cscli decisions add`), see recently reported addresses with country, network operator and remaining time, and lift bans again.
 - **External DNS and TLS checks:** DNSSEC of the responsible zone, public A/AAAA records against your expected address (IP or DynDNS name), CAA (may Let's Encrypt issue?), optional DANE/TLSA and a comparison of the TLS certificate actually served with the managed one. Queries go via DNS-over-HTTPS to Cloudflare, Quad9 and Google.
-- **History and notifications:** every status change (checks, certificates, health checks, nginx configuration) is stored permanently in PostgreSQL and sent to the configured channels: e-mail (SMTP), webhook (JSON), ntfy, Gotify, Discord, Telegram.
+- **History and notifications:** webhook addresses are stored encrypted (they often contain the access token, e.g. Slack or n8n), SMTP connections verify the server certificate by default, and error messages never store response bodies of external services - only fixed error texts such as the status code, scrubbed of secrets, reach logs and the audit log. Every status change (checks, certificates, health checks, nginx configuration) is stored permanently in PostgreSQL and sent to the configured channels: e-mail (SMTP), webhook (JSON), ntfy, Gotify, Discord, Telegram.
 - **Watchdog:** if nginx crashes it is restarted automatically. A Docker health check is included as well.
 
 ## Screenshots
@@ -79,7 +81,7 @@ Compose pulls the prebuilt image `ghcr.io/proxavium-project/proxavium` (amd64 an
 | `1.2`, `1.2.3` | A fixed release line or version |
 | `edge` | Current state of the `main` branch, for testing |
 
-Release images are rebuilt weekly so they always contain the latest security updates of `nginx:stable` and Debian. To build the image yourself instead, replace `image:` with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
+Every image goes through a release gate before its tags move: dependencies and repository are scanned (pip-audit, Trivy) on the exact commit, both platform images are built once as a candidate, scanned by digest, and only a clean candidate is promoted to the release tags - never rebuilt. Release images are rebuilt weekly through the same gate so they always contain the latest security updates of `nginx:stable` and Debian. To build the image yourself instead, replace `image:` with `build: .` in `docker-compose.yml` and run `docker compose up -d --build`.
 
 By default the web GUI is reachable **only on the server itself** (`127.0.0.1:81`). For access from the LAN, put the LAN IP of the server into `.env`, e.g. `PROXAVIUM_ADMIN_BIND=192.168.1.10`.
 
@@ -387,6 +389,30 @@ docker compose -p pxv-restore-test down -v
 
 **Absolute bind mount paths** (e.g. `/srv/proxavium/data:/data`) in the copied `docker-compose.yml` still point to the live data – change them in the copy first, or the test overwrites your installation.
 
+## Exporting and importing the configuration
+
+Under *Settings → Export and import the configuration* the whole configuration can be downloaded as one JSON file and loaded into the same or another Proxavium instance, e.g. to move to a new server, to set up a second proxy or to keep a readable copy in version control.
+
+**What the file contains:** DNS credentials, certificates, access lists, notification channels, proxy hosts, streams and the settings. Users are optional. Not included: API keys, logs, the audit log and the check history.
+
+**Two kinds of export:**
+
+- *Without secrets* (default): configuration only, no API keys of DNS providers, no passwords of access lists, no channel tokens, no private keys. The file is readable and sorted deterministically, so two exports can be compared with `diff`. When importing such a file, missing secrets are taken over from local entries with the same name.
+- *With secrets and certificates*: additionally DNS API keys, access list passwords, channel tokens, the certificate files (for Let's Encrypt the complete certbot lineage including renewal configuration and the ACME accounts) and optionally the users with password hashes and 2FA secrets. This part is encrypted with a passphrase of at least 12 characters (scrypt + AES-256-GCM) and, since format version 2, cryptographically bound to the plain part of the file - editing hosts or access lists around the encryption invalidates the file. Files from older versions (format 1) can still be imported. A file whose header announces secrets but whose encrypted part was removed is rejected, the preview says clearly when a file carries no secrets at all, and the automatic snapshots are bound to their content the same way. Exporting secrets requires re-entering your password (and the 2FA code) and is only possible in the browser, not with an API key.
+
+**Importing** always starts with a preview: Proxavium checks the file, applies it in a dry run including `nginx -t` and shows what would change before anything is touched. Two modes:
+
+- *Merge:* new entries are added, unchanged ones are skipped. For every conflict (same name, overlapping domains, same port …) you choose per entry whether to keep the local version or take the one from the file; the preview shows which fields differ. Everything that exists only locally stays.
+- *Replace:* the state from the file replaces the configuration; entries that exist only locally are removed. Users are never deleted, and existing ACME accounts are never overwritten.
+
+Settings and users are only applied if you tick the respective option. Imported values get the same strict validation as the forms, and shell commands (certbot renewal hooks) are removed from imported renewal configurations. Let's Encrypt certificates whose files are not in the file can be requested again right after the import. If nginx rejects the result, nothing is changed.
+
+**Undo:** before every import Proxavium saves the previous state as a snapshot (`/data/snapshots`, encrypted with the instance key, the five newest are kept). *Restore …* in the list "State before earlier imports" puts it back; it only accepts complete snapshots sealed and integrity-bound with the instance key, never ordinary export files. After every import the self-check (`app.selfcheck`, see [Restore](#restore)) runs and its result is shown.
+
+The same works via the API (session only, see `/api/docs`): `POST /api/transfer/export`, `POST /api/transfer/upload` (file + passphrase → token and preview), `POST /api/transfer/plan`, `POST /api/transfer/apply`, `GET /api/transfer/snapshots`, `POST /api/transfer/snapshots/{name}/restore`.
+
+The export is not a replacement for the [backup](#backup): it does not contain `secret.key`, the history or the logs. For disaster recovery, back up the database and `/data`.
+
 ## How it works
 
 ```
@@ -433,10 +459,10 @@ git tag v1.2.0 && git push origin v1.2.0   # builds and publishes :1.2.0, :1.2 a
 ## Not included yet / ideas
 
 - Path-based routing with separate targets per `location` via the GUI (possible today via "Custom configuration")
-- Roles (read-only / admin), mandatory 2FA for all users
+- Roles (read-only / admin), mandatory 2FA for all users, finer API key scopes (per area instead of read/write)
 - More DNS providers (e.g. Strato, all-inkl) – for many there is no reliable certbot plugin yet
 - Database migrations with Alembic for future schema changes (so far Proxavium creates missing tables and columns at startup)
-- Import/export of the configuration, managing several proxy servers via agents
+- Managing several proxy servers via agents
 
 ## Licence
 

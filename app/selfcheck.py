@@ -16,6 +16,7 @@ from . import crypto
 from .certs import _le_name, cert_files
 from .config import settings
 from .db import AccessList, Certificate, DnsCredential, ProxyHost, Stream, User, engine, get_settings, session_scope
+from .i18n import _
 
 
 def stored_secrets(db: Session) -> list[tuple[str, str, bool]]:
@@ -23,15 +24,15 @@ def stored_secrets(db: Session) -> list[tuple[str, str, bool]]:
     out: list[tuple[str, str, bool]] = []
     for u in db.scalars(select(User).where(User.totp_secret.is_not(None))):
         if u.totp_secret:
-            out.append((f"2FA secret of user {u.username}", u.totp_secret, False))
+            out.append((_("2FA-Secret von {user}", user=u.username), u.totp_secret, False))
     for c in db.scalars(select(DnsCredential)):
-        out.append((f"DNS credentials {c.name!r}", c.data, True))
+        out.append((_("DNS-Zugang „{name}“", name=c.name), c.data, True))
     s = get_settings(db)
     for ch in s.get("notify_channels") or []:
         if ch.get("secret"):
-            out.append((f"notification channel {ch.get('name') or ch.get('id')!r}", ch["secret"], True))
+            out.append((_("Benachrichtigungskanal „{name}“", name=ch.get("name") or ch.get("id")), ch["secret"], True))
     if s.get("crowdsec_password"):
-        out.append(("CrowdSec password", s["crowdsec_password"], False))
+        out.append((_("CrowdSec-Passwort"), s["crowdsec_password"], False))
     return out
 
 
@@ -41,9 +42,9 @@ def certificate_problems(db: Session) -> list[str]:
         if c.status != "valid":
             continue
         if not cert_files(c):
-            problems.append(f"certificate #{c.id} {c.name!r}: fullchain.pem/privkey.pem missing")
+            problems.append(_("Zertifikat #{id} „{name}“: fullchain.pem/privkey.pem fehlen", id=c.id, name=c.name))
         elif c.provider == "letsencrypt" and not (settings.letsencrypt_dir / "renewal" / f"{_le_name(c.id)}.conf").exists():
-            problems.append(f"certificate #{c.id} {c.name!r}: certbot renewal configuration missing, renewal will fail")
+            problems.append(_("Zertifikat #{id} „{name}“: certbot-Erneuerungskonfiguration fehlt, die Erneuerung wird scheitern", id=c.id, name=c.name))
     return problems
 
 
@@ -66,20 +67,24 @@ def _run(out) -> int:
 
     tables = set(inspect(engine).get_table_names())
     missing = {"users", "proxy_hosts", "certificates", "settings"} - tables
-    report(not missing, "database schema" + (f": tables missing: {', '.join(sorted(missing))}" if missing else ""))
+    report(not missing, _("Datenbankschema: Tabellen fehlen: {tables}", tables=", ".join(sorted(missing))) if missing
+           else _("Datenbankschema"))
     if missing:
         return 1
 
     with session_scope() as db:
         count = lambda model: db.scalar(select(func.count()).select_from(model))  # noqa: E731
-        out(f"      {count(User)} users, {count(ProxyHost)} hosts, {count(Stream)} streams, "
-            f"{count(Certificate)} certificates, {count(AccessList)} access lists")
+        out("      " + _("{users} Benutzer, {hosts} Hosts, {streams} Streams, {certs} Zertifikate, {acls} Zugriffslisten",
+                          users=count(User), hosts=count(ProxyHost), streams=count(Stream), certs=count(Certificate),
+                          acls=count(AccessList)))
 
         secrets = stored_secrets(db)
         source = crypto.key_source()
         if not source:
-            report(not secrets, f"secret key: neither PROXAVIUM_SECRET_KEY nor {settings.data_dir / 'secret.key'}"
-                   + (f" - {len(secrets)} stored secret(s) cannot be decrypted" if secrets else " (nothing encrypted yet)"))
+            path = settings.data_dir / "secret.key"
+            report(not secrets, _("Schlüssel: weder PROXAVIUM_SECRET_KEY noch {path} – {n} gespeicherte Geheimnisse lassen sich nicht entschlüsseln",
+                                  path=path, n=len(secrets)) if secrets
+                   else _("Schlüssel: weder PROXAVIUM_SECRET_KEY noch {path} (noch nichts verschlüsselt)", path=path))
         else:
             bad = []
             for label, token, is_json in secrets:
@@ -87,18 +92,22 @@ def _run(out) -> int:
                     crypto.decrypt_json(token) if is_json else crypto.decrypt(token)
                 except crypto.SecretError:
                     bad.append(label)
-            report(not bad, f"secret key from {'PROXAVIUM_SECRET_KEY' if source == 'env' else 'secret.key'}: "
-                   + (f"{len(secrets)} stored secret(s) decrypted" if not bad else "cannot decrypt " + ", ".join(bad)))
+            origin = "PROXAVIUM_SECRET_KEY" if source == "env" else "secret.key"
+            report(not bad, _("Schlüssel aus {origin}: {n} gespeicherte Geheimnisse entschlüsselt", origin=origin, n=len(secrets))
+                   if not bad else _("Schlüssel aus {origin}: nicht entschlüsselbar: {labels}", origin=origin, labels=", ".join(bad)))
 
         problems = certificate_problems(db)
         for p in problems:
             report(False, p)
         if not problems:
-            report(True, "certificate files")
+            report(True, _("Zertifikatsdateien"))
 
-    out("" if not failed else f"{failed} problem(s) found")
+    out("" if not failed else _("{n} Problem(e) gefunden", n=failed))
     return 1 if failed else 0
 
 
 if __name__ == "__main__":
+    from . import i18n
+    with session_scope() as _db:
+        i18n.set_language(get_settings(_db).get("language", "de"))   # same language as the installation
     sys.exit(run())

@@ -1,4 +1,4 @@
-fastapi>=0.115,<1
+fastapi>=0.160,<1   # >=0.160: max_body_size (request body limit)
 uvicorn[standard]>=0.30,<1
 sqlalchemy>=2.0,<3
 psycopg[binary]>=3.2,<4

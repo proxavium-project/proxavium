@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
+import re
 import logging
 import os
 import threading
@@ -15,20 +17,22 @@ from typing import Any
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
+from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
 from . import certs, checks, crowdsec, dnssec, events, health, nginx, notify
-from . import crypto, selfcheck
+from . import crypto, selfcheck, transfer
 from .crypto import decrypt, decrypt_json, encrypt, encrypt_json
 from .dns_providers import PROVIDERS, public_list
 from .config import env, settings
-from .db import (AccessList, ApiKey, AuditLog, Certificate, DnsCredential, ProxyHost, Setting, Stream, User, audit,
+from .db import (AccessList, ApiKey, AuditLog, Certificate, DnsCredential, ProxyHost, Setting, Stream, User, UserSession, audit,
                  current_api_key, get_db, get_settings, init_db, session_scope)
 from .schemas import (AccessListIn, ApiKeyIn, ChannelIn, LanguageIn, DnsCredentialIn, LetsEncryptIn, LoginIn, PasswordChangeIn, ProxyHostIn,
-                      SettingsIn, StreamIn, TotpCodeIn, CertExportIn, CrowdsecConfigIn, CrowdsecDecisionIn, DnssecSettingsIn, TotpDisableIn, TotpSetupIn, UserIn)
+                      SettingsIn, StreamIn, TotpCodeIn, CertExportIn, CrowdsecConfigIn, CrowdsecDecisionIn, DnssecSettingsIn, TotpDisableIn, TotpSetupIn, UserIn,
+                      ConfirmIn, TransferApplyIn, TransferExportIn, TransferPlanIn)
 from .security import (COOKIE, check_login, create_session, current_user, destroy_session, hash_password, new_api_key, session_user,
-                       htpasswd_hash, new_recovery_codes, throttle, totp_match_step, totp_new_secret,
+                       htpasswd_hash, new_recovery_codes, throttle, token_hash, totp_match_step, totp_new_secret,
                        totp_qr_data_uri, totp_uri, verify_password, verify_second_factor)
 from . import i18n, ui_i18n
 from .i18n import _
@@ -182,6 +186,7 @@ async def lifespan(app: FastAPI):
     with session_scope() as db:
         i18n.set_language(get_settings(db).get("language", "de"))
         certs.migrate_lineages()
+        notify.migrate_webhook_urls(db)
         nginx.bootstrap(db)
         events.migrate_status(db)
     notify.start_worker()
@@ -216,15 +221,17 @@ def _check_secret_key() -> None:
                       "backup or set PROXAVIUM_SECRET_KEY, then restart. No new key is generated.", n)
             return
     crypto._fernet()
+# 64 MiB covers the largest legitimate request (a 50 MiB import file plus multipart overhead);
+# everything beyond that is rejected before it sits in memory.
 app = FastAPI(title="Proxavium", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None,
-              openapi_url="/api/openapi.json")
+              openapi_url="/api/openapi.json", max_body_size=64 * 1024 * 1024)
 _openapi_cache: dict[str, dict] = {}
 
 
 def _openapi():
     """OpenAPI schema in the current language, with the API key as security scheme so that
     Swagger UI shows an "Authorize" button. Cached per language."""
-    lang = i18n.current()
+    lang = i18n.current
     if lang in _openapi_cache:
         return _openapi_cache[lang]
     from fastapi.openapi.utils import get_openapi
@@ -246,6 +253,12 @@ def api_docs():
     # Swagger UI is served locally: the Content-Security-Policy allows no scripts from CDNs, and
     # Proxavium should work without internet access in the browser.
     return FileResponse(STATIC / "docs.html", media_type="text/html")
+
+
+@app.exception_handler(transfer.TransferError)
+async def _transfer_error(_req: Request, exc: transfer.TransferError):
+    return JSONResponse({"detail": str(exc), "passphrase_needed": isinstance(exc, transfer.PassphraseNeeded)},
+                        status_code=400)
 
 
 @app.exception_handler(crowdsec.LapiError)
@@ -287,7 +300,8 @@ async def _security_headers(request: Request, call_next):
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     resp.headers.setdefault("Content-Security-Policy",
                             "default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; "
-                            "img-src 'self' data:; frame-ancestors 'none'")
+                            "img-src 'self' data:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; "
+                            "form-action 'self'")
     if request.url.path.startswith("/api/"):
         resp.headers.setdefault("Cache-Control", "no-store")
     elif request.url.path.startswith("/static/"):
@@ -339,6 +353,26 @@ def auth_state(request: Request, db: Session = Depends(get_db)):
     return {"language": i18n.current, "setup_required": setup, "user": user}
 
 
+_transport_warned = False
+
+
+def _warn_insecure_transport(request: Request) -> None:
+    """One warning per start when the GUI is plainly used over the network without HTTPS:
+    the session cookie then travels unprotected (see "Securing the GUI" in the README)."""
+    global _transport_warned
+    if _transport_warned or settings.secure_cookies or request.url.scheme == "https":
+        return
+    host = (request.headers.get("host") or "").rsplit(":", 1)[0].strip("[]")
+    try:
+        local = host in ("localhost",) or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        local = False
+    if not local:
+        _transport_warned = True
+        log.warning("Sign-in over plain HTTP from the network (Host: %s). Serve the GUI via HTTPS and set "
+                    "PROXAVIUM_SECURE_COOKIES=true - see 'Securing the GUI' in the README.", host or "?")
+
+
 def _set_cookie(resp: Response, token: str) -> None:
     resp.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=settings.secure_cookies,
                     max_age=settings.session_hours * 3600, path="/")
@@ -346,6 +380,8 @@ def _set_cookie(resp: Response, token: str) -> None:
 
 @app.post("/api/auth/setup")
 def auth_setup(data: UserIn, response: Response, db: Session = Depends(get_db)):
+    # serialises parallel bootstrap requests – otherwise two first admins could be created
+    db.execute(sa_text("SELECT pg_advisory_xact_lock(2751481)"))
     if db.scalar(select(func.count(User.id))) > 0:
         raise HTTPException(409, _("Einrichtung bereits abgeschlossen"))
     user = User(username=data.username, password_hash=hash_password(data.password))
@@ -360,22 +396,21 @@ def auth_setup(data: UserIn, response: Response, db: Session = Depends(get_db)):
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(get_db)):
     ip = request.client.host if request.client else "?"
-    if throttle.blocked(ip):
+    if not throttle.hit(ip):      # books the attempt before the check – atomic against parallel requests
         raise HTTPException(429, _("Zu viele Fehlversuche – bitte einige Minuten warten"))
     user = db.scalar(select(User).where(User.username == data.username))
     if not check_login(db, user, data.password):
-        throttle.fail(ip)
         audit(db, data.username[:64], "login.failed", ip)
         db.commit()
         raise HTTPException(401, _("Benutzername oder Passwort falsch"))
     if user.totp_enabled:
         if not data.totp.strip():
             # password is correct – now ask for the second factor (does not count as a failed attempt)
+            throttle.undo(ip)
             return JSONResponse({"detail": _("Bitte den Code aus deiner Authenticator-App eingeben"),
                                  "totp_required": True}, status_code=401)
         kind = verify_second_factor(user, data.totp)
         if not kind:
-            throttle.fail(ip)
             audit(db, user.username, "login.2fa_failed", ip)
             db.commit()
             return JSONResponse({"detail": _("Code ungültig oder bereits verwendet"), "totp_required": True},
@@ -383,6 +418,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if kind == "recovery":
             audit(db, user.username, "2fa.recovery_used", ip, _("noch {n} Codes übrig", n=len(user.recovery_codes)))
     throttle.reset(ip)
+    _warn_insecure_transport(request)
     _set_cookie(response, create_session(db, user))
     audit(db, user.username, "login", ip)
     db.commit()
@@ -396,12 +432,15 @@ def totp_state(user: User = Depends(current_user)):
 
 
 @app.post("/api/auth/2fa/setup")
-def totp_setup(data: TotpSetupIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def totp_setup(data: TotpSetupIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _reauth_blocked(request)
     user = db.merge(user)
     if user.totp_enabled:
         raise HTTPException(409, _("Zwei-Faktor-Anmeldung ist bereits aktiv"))
     if not verify_password(data.password, user.password_hash):
+        _reauth_throttle(request, False)
         raise HTTPException(400, _("Passwort ist falsch"))
+    _reauth_throttle(request, True)
     secret = totp_new_secret()
     user.totp_secret = encrypt(secret)
     db.commit()
@@ -427,10 +466,14 @@ def totp_enable(data: TotpCodeIn, user: User = Depends(current_user), db: Sessio
 
 
 @app.post("/api/auth/2fa/recovery-codes")
-def totp_new_codes(data: TotpCodeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def totp_new_codes(data: TotpCodeIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _reauth_blocked(request)
     user = db.merge(user)
     if verify_second_factor(user, data.code) != "totp":
+        db.rollback()
+        _reauth_throttle(request, False)
         raise HTTPException(400, _("Code aus der Authenticator-App ungültig"))
+    _reauth_throttle(request, True)
     codes, hashes = new_recovery_codes()
     user.recovery_codes = hashes
     audit(db, user.username, "2fa.recovery_new", user.username)
@@ -439,13 +482,16 @@ def totp_new_codes(data: TotpCodeIn, user: User = Depends(current_user), db: Ses
 
 
 @app.post("/api/auth/2fa/disable")
-def totp_disable(data: TotpDisableIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def totp_disable(data: TotpDisableIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    _reauth_blocked(request)
     user = db.merge(user)
     if not user.totp_enabled:
         raise HTTPException(400, _("Zwei-Faktor-Anmeldung ist nicht aktiv"))
     if not verify_password(data.password, user.password_hash) or not verify_second_factor(user, data.code):
         db.rollback()
+        _reauth_throttle(request, False)
         raise HTTPException(400, _("Passwort oder Code falsch"))
+    _reauth_throttle(request, True)
     user.totp_enabled, user.totp_secret, user.recovery_codes, user.totp_last_step = False, None, [], 0
     audit(db, user.username, "2fa.disable", user.username)
     db.commit()
@@ -460,12 +506,33 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+def _reauth_blocked(request: Request) -> None:
+    """The login throttle also applies to every password re-entry while signed in, so that a stolen
+    session cannot brute-force the password or the 2FA code. The attempt is booked atomically here;
+    _reauth_throttle(request, True) releases it again after a correct entry."""
+    ip = request.client.host if request.client else "?"
+    if not throttle.hit(ip):
+        raise HTTPException(429, _("Zu viele Fehlversuche – bitte einige Minuten warten"))
+
+
+def _reauth_throttle(request: Request, ok: bool) -> None:
+    if ok:
+        throttle.undo(request.client.host if request.client else "?")
+
+
 @app.post("/api/auth/password")
-def change_password(data: PasswordChangeIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def change_password(data: PasswordChangeIn, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    _reauth_blocked(request)
     user = db.merge(user)
     if not verify_password(data.current_password, user.password_hash):
+        _reauth_throttle(request, False)
         raise HTTPException(400, _("Aktuelles Passwort ist falsch"))
+    _reauth_throttle(request, True)
     user.password_hash = hash_password(data.new_password)
+    # every other session of this user ends – only the one that changed the password stays signed in
+    current = token_hash(request.cookies.get(COOKIE) or "")
+    db.execute(delete(UserSession).where(UserSession.user_id == user.id, UserSession.token_hash != current))
     audit(db, user.username, "user.password", user.username)
     db.commit()
     return {"ok": True}
@@ -558,6 +625,7 @@ def reset_user_2fa(user_id: int, me: User = Depends(current_user), db: Session =
     if u.id == me.id:
         raise HTTPException(400, _("Die eigene 2FA bitte unter „Zwei-Faktor-Anmeldung“ deaktivieren"))
     u.totp_enabled, u.totp_secret, u.recovery_codes, u.totp_last_step = False, None, [], 0
+    db.execute(delete(UserSession).where(UserSession.user_id == u.id))   # the phone is gone: sign the user out everywhere
     audit(db, me.username, "2fa.reset", u.username)
     db.commit()
     return {"ok": True}
@@ -645,9 +713,15 @@ def logs(file: str = "error", lines: int = 200, _u: User = Depends(current_user)
 
 
 # --------------------------------------------------------------------------- Settings
+# Only what the settings page needs. get_settings() also holds encrypted secrets
+# (notification channels, CrowdSec password) – those never leave the server through this endpoint.
+_SETTINGS_PUBLIC = ("le_email", "le_staging", "default_action", "default_redirect")
+
+
 @app.get("/api/settings")
 def read_settings(_u: User = Depends(current_user), db: Session = Depends(get_db)):
-    return get_settings(db)
+    s = get_settings(db)
+    return {k: s[k] for k in _SETTINGS_PUBLIC}
 
 
 @app.put("/api/settings")
@@ -660,7 +734,8 @@ def write_settings(data: SettingsIn, me: User = Depends(current_user), db: Sessi
             else:
                 db.add(Setting(key=k, value=v))
         audit(db, me.username, "settings.update", "", str(data.model_dump()))
-    return get_settings(db)
+    s = get_settings(db)
+    return {k: s[k] for k in _SETTINGS_PUBLIC}
 
 
 # --------------------------------------------------------------------------- Proxy hosts
@@ -855,6 +930,10 @@ def update_acl(acl_id: int, data: AccessListIn, me: User = Depends(current_user)
     a = _get(db, AccessList, acl_id)
     if db.scalar(select(AccessList).where(AccessList.name == data.name, AccessList.id != acl_id)):
         raise HTTPException(409, _("Name bereits vergeben"))
+    if not data.rules and db.scalar(select(func.count(Stream.id)).where(Stream.access_list_id == acl_id)):
+        # users do not protect TCP/UDP; without IP rules the streams would be sealed off (fail closed)
+        raise HTTPException(409, _("Diese Liste wird von Streams genutzt – ohne IP-Regeln würden sie komplett gesperrt. "
+                                   "Erst die Liste bei den Streams entfernen oder IP-Regeln behalten."))
     with nginx.config_change(db):
         a.users = _acl_users(data, a.users)
         a.name, a.satisfy, a.default_action, a.comment = data.name, data.satisfy, data.default_action, data.comment
@@ -920,7 +999,8 @@ def create_le(data: LetsEncryptIn, me: User = Depends(current_user), db: Session
 @app.post("/api/certificates/upload")
 async def upload_cert(name: str = Form(...), certificate: UploadFile = File(...), key: UploadFile = File(...),
                       me: User = Depends(current_user), db: Session = Depends(get_db)):
-    cert_pem, key_pem = await certificate.read(), await key.read()
+    # bounded read: the size check happens before the whole body would sit in memory
+    cert_pem, key_pem = await certificate.read(1_000_001), await key.read(100_001)
     if len(cert_pem) > 1_000_000 or len(key_pem) > 100_000:
         raise HTTPException(413, _("Datei zu groß"))
     try:
@@ -950,24 +1030,31 @@ def cert_details(cert_id: int, _u: User = Depends(current_user), db: Session = D
         raise HTTPException(404, str(e)) from e
 
 
+def _confirm_identity(request: Request, me: User, db: Session, password: str, totp: str,
+                      denied_action: str, target: str) -> User:
+    """Ask for the password (and the 2FA code, if enabled) again before sensitive actions."""
+    ip = request.client.host if request.client else "?"
+    if not throttle.hit(ip):      # books the attempt before the check – atomic against parallel requests
+        raise HTTPException(429, _("Zu viele Fehlversuche – bitte einige Minuten warten"))
+    me = db.merge(me)
+    ok = verify_password(password, me.password_hash)
+    if ok and me.totp_enabled:
+        ok = verify_second_factor(me, totp) is not None
+    if not ok:
+        audit(db, me.username, denied_action, target)
+        db.commit()
+        raise HTTPException(400, _("Passwort oder 2FA-Code falsch") if me.totp_enabled else _("Passwort falsch"))
+    throttle.undo(ip)
+    return me
+
+
 @app.post("/api/certificates/{cert_id}/export")
 def cert_export(cert_id: int, data: CertExportIn, request: Request, me: User = Depends(current_user),
                 db: Session = Depends(get_db)):
     c = _get(db, Certificate, cert_id)
     if certs.EXPORT_FORMATS[data.format][1]:
         # Private key: ask for the password (and 2FA if enabled) again – an open session alone is not enough
-        ip = request.client.host if request.client else "?"
-        if throttle.blocked(ip):
-            raise HTTPException(429, _("Zu viele Fehlversuche – bitte einige Minuten warten"))
-        me = db.merge(me)
-        ok = verify_password(data.password, me.password_hash)
-        if ok and me.totp_enabled:
-            ok = verify_second_factor(me, data.totp) is not None
-        if not ok:
-            throttle.fail(ip)
-            audit(db, me.username, "cert.export_denied", c.name, data.format)
-            db.commit()
-            raise HTTPException(400, _("Passwort oder 2FA-Code falsch") if me.totp_enabled else "Passwort falsch")
+        me = _confirm_identity(request, me, db, data.password, data.totp, "cert.export_denied", c.name)
         if data.format == "pfx" and len(data.pfx_password) < 4:
             raise HTTPException(422, _("Das PFX-Passwort muss mindestens 4 Zeichen haben"))
     try:
@@ -1228,7 +1315,7 @@ def notify_test(channel_id: str, me: User = Depends(current_user), db: Session =
     try:
         notify.send(ch, notify.test_event())
     except Exception as e:  # noqa: BLE001
-        err = f"{e.__class__.__name__}: {e}"[:500]
+        err = notify.safe_error(e) or notify.scrub_error(f"{e.__class__.__name__}: {e}", ch)[:500]
         notify.state[channel_id] = {"last_sent": notify.state.get(channel_id, {}).get("last_sent"), "last_error": err}
         return {"ok": False, "error": err}
     notify.state[channel_id] = {"last_sent": datetime.now(timezone.utc).isoformat(), "last_error": ""}
@@ -1319,6 +1406,87 @@ def _asset(lang: str) -> dict[str, str]:
     html = html.replace('<script defer src="/static/app.js"></script>',
                         f'<script src="/i18n.{lang}.js?v={dict_v}"></script>\n<script defer src="/app.{lang}.js?v={js_v}"></script>')
     return {"html": html, "js": js, "dict": dict_js}
+
+
+# --------------------------------------------------------------------------- Export & import of the configuration
+def _transfer_opts(data: TransferPlanIn) -> transfer.Options:
+    return transfer.Options(mode=data.mode, decisions=dict(data.decisions), include_settings=data.include_settings,
+                            include_users=data.include_users, request_certs=data.request_certs)
+
+
+@app.post("/api/transfer/export")
+def transfer_export(data: TransferExportIn, request: Request, me: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    """Download the configuration. With secrets only from a browser session, after re-confirmation."""
+    if data.include_secrets:
+        if current_api_key.get():
+            raise HTTPException(403, _("Exporte mit Geheimnissen sind nur in der Oberfläche möglich, nicht per API-Schlüssel"))
+        if len(data.passphrase) < 12:
+            raise HTTPException(422, _("Die Passphrase muss mindestens 12 Zeichen haben"))
+        me = _confirm_identity(request, me, db, data.password, data.totp, "config.export_denied", "")
+    doc = transfer.build(db, include_secrets=data.include_secrets, include_users=data.include_users and data.include_secrets,
+                         passphrase=data.passphrase or None, version=VERSION)
+    what = _("mit Geheimnissen und Zertifikaten") if data.include_secrets else _("ohne Geheimnisse")
+    if data.include_secrets and data.include_users:
+        what += _(", mit Benutzern")
+    audit(db, me.username, "config.export", "", what)
+    db.commit()
+    name = f"proxavium-config-{re.sub(r'[^A-Za-z0-9._-]', '_', transfer.notify.INSTANCE)}-{datetime.now():%Y%m%d-%H%M}.json"
+    return Response(transfer.dumps(doc), media_type="application/json", headers={
+        "Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+@app.post("/api/transfer/upload")
+async def transfer_upload(file: UploadFile = File(...), passphrase: str = Form(""), me: User = Depends(session_user),
+                          db: Session = Depends(get_db)):
+    """Read an export file and return the preview for the default choices (merge, keep local on conflicts)."""
+    raw = await file.read(transfer.MAX_SIZE + 1)
+    bundle = transfer.parse(raw, passphrase or None)
+    token = transfer.remember(me.id, bundle)
+    return {"token": token, "plan": transfer.execute(db, bundle, transfer.Options(), dry_run=True)}
+
+
+@app.post("/api/transfer/plan")
+def transfer_plan(data: TransferPlanIn, me: User = Depends(session_user), db: Session = Depends(get_db)):
+    """Preview again with the chosen mode and decisions (complete dry run incl. nginx -t)."""
+    return transfer.execute(db, transfer.recall(data.token, me.id), _transfer_opts(data), dry_run=True)
+
+
+@app.post("/api/transfer/apply")
+def transfer_apply(data: TransferApplyIn, request: Request, me: User = Depends(session_user),
+                   db: Session = Depends(get_db)):
+    me = _confirm_identity(request, me, db, data.password, data.totp, "config.import_denied", "")
+    bundle = transfer.recall(data.token, me.id)
+    result = transfer.execute(db, bundle, _transfer_opts(data), dry_run=False, username=me.username, version=VERSION)
+    transfer.forget(data.token)
+    result["selfcheck"] = _selfcheck_lines()
+    return result
+
+
+@app.get("/api/transfer/snapshots")
+def transfer_snapshots(_u: User = Depends(session_user)):
+    return transfer.list_snapshots()
+
+
+@app.post("/api/transfer/snapshots/{name}/restore")
+def transfer_restore(name: str, data: ConfirmIn, request: Request, me: User = Depends(session_user),
+                     db: Session = Depends(get_db)):
+    """Undo an import: the state before it replaces the current configuration."""
+    me = _confirm_identity(request, me, db, data.password, data.totp, "config.restore_denied", name)
+    bundle = transfer.parse(transfer.read_snapshot(name), strict_snapshot=True)
+    opts = transfer.Options(mode="replace", include_settings=True, include_users=True, prefer_import=True)
+    result = transfer.execute(db, bundle, opts, dry_run=False, username=me.username, version=VERSION)
+    result["selfcheck"] = _selfcheck_lines()
+    return result
+
+
+def _selfcheck_lines() -> list[str]:
+    lines: list[str] = []
+    try:
+        selfcheck.run(lines.append)
+    except Exception as e:  # noqa: BLE001 - the import itself succeeded, the check is informational
+        lines.append(f"FAIL  {e}")
+    return [line for line in lines if line.strip()]
 
 
 @app.get("/app.{lang}.js", include_in_schema=False)
