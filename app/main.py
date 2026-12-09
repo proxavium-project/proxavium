@@ -1315,7 +1315,7 @@ def notify_test(channel_id: str, me: User = Depends(current_user), db: Session =
     try:
         notify.send(ch, notify.test_event())
     except Exception as e:  # noqa: BLE001
-        err = notify.safe_error(e) or notify.scrub_error(f"{e.__class__.__name__}: {e}", ch)[:500]
+        err = notify.safe_error(e) or f"Error ({e.__class__.__name__})"
         notify.state[channel_id] = {"last_sent": notify.state.get(channel_id, {}).get("last_sent"), "last_error": err}
         return {"ok": False, "error": err}
     notify.state[channel_id] = {"last_sent": datetime.now(timezone.utc).isoformat(), "last_error": ""}

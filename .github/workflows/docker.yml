@@ -25,7 +25,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: docker-${{ github.ref }}
+  group: proxavium-docker-publish   # one group for ALL publishes: schedule, tag and main update the same tags
   cancel-in-progress: false
 
 jobs:
@@ -35,6 +35,7 @@ jobs:
       ref: ${{ steps.what.outputs.ref }}
       version: ${{ steps.what.outputs.version }}
       release: ${{ steps.what.outputs.release }}
+      stable: ${{ steps.what.outputs.stable }}
       date: ${{ steps.what.outputs.date }}
     steps:
       - name: Determine what to build
@@ -49,9 +50,13 @@ jobs:
           if [ "$REF_TYPE" = "tag" ]; then
             release="$REF_NAME"
           elif [ "$EVENT" = "schedule" ]; then
+            # the weekly rebuild only ever republishes the newest STABLE release -
+            # pre-releases (v1.0.0-rc1) are never picked up here
             release=$(git ls-remote --tags --refs --sort=-v:refname "https://github.com/$REPO" 'v*.*.*' \
-                      | head -n1 | sed 's#.*refs/tags/##')
+                      | grep -E 'refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 | sed 's#.*refs/tags/##')
           fi
+          stable=false
+          echo "$release" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' && stable=true
           if [ -n "$release" ]; then
             # resolve the tag to its commit once: tests and build then use that exact SHA,
             # so a tag moved in between cannot make them diverge
@@ -65,6 +70,7 @@ jobs:
             echo "version=edge" >> "$GITHUB_OUTPUT"
           fi
           echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "stable=$stable" >> "$GITHUB_OUTPUT"
           echo "date=$(date -u +%Y%m%d-%H%M%S)" >> "$GITHUB_OUTPUT"
           echo "Building ${release:-main (edge)} (${sha:-${{ github.sha }}})"
 
@@ -80,10 +86,10 @@ jobs:
     needs: what
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.what.outputs.ref }}
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: "3.13"
       - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266 # v1.1.0
@@ -106,8 +112,12 @@ jobs:
       packages: write
     env:
       IMAGE: ghcr.io/${{ github.repository }}
+      # candidates live in their own package: the release package only ever receives scanned
+      # indexes, rejected candidates never appear next to the release tags, and the candidate
+      # package can be cleaned up wholesale without ever touching a release version
+      CANDIDATE: ghcr.io/${{ github.repository }}-candidate
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.what.outputs.ref }}
 
@@ -128,8 +138,8 @@ jobs:
           tags: |
             type=raw,value=edge,enable=${{ needs.what.outputs.release == '' }}
             type=semver,pattern={{version}},value=${{ needs.what.outputs.release }},enable=${{ needs.what.outputs.release != '' }}
-            type=semver,pattern={{major}}.{{minor}},value=${{ needs.what.outputs.release }},enable=${{ needs.what.outputs.release != '' }}
-            type=raw,value=latest,enable=${{ needs.what.outputs.release != '' }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ needs.what.outputs.release }},enable=${{ needs.what.outputs.stable == 'true' }}
+            type=raw,value=latest,enable=${{ needs.what.outputs.stable == 'true' }}
             type=raw,value=${{ needs.what.outputs.version }}-${{ needs.what.outputs.date }},enable=${{ needs.what.outputs.release != '' }}
           labels: |
             org.opencontainers.image.title=Proxavium
@@ -139,7 +149,7 @@ jobs:
 
       # Release gate, part 2: build ONE candidate for both platforms, scan exactly those
       # digests, and only then move the real tags onto the scanned index - never rebuild.
-      # The candidate tag is visible in GHCR but is not a release tag.
+      # Candidates are pushed to their own package (see env.CANDIDATE) and cleaned up below.
       - name: Build candidate
         id: candidate
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -148,7 +158,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           pull: true                  # always build on the current nginx:stable
           push: true
-          tags: ${{ env.IMAGE }}:candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          tags: ${{ env.CANDIDATE }}:run-${{ github.run_id }}-${{ github.run_attempt }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: PROXAVIUM_VERSION=${{ needs.what.outputs.version }}
           cache-from: type=gha
@@ -162,7 +172,7 @@ jobs:
           DIGEST: ${{ steps.candidate.outputs.digest }}
         run: |
           set -euo pipefail
-          raw=$(docker buildx imagetools inspect --raw "$IMAGE@$DIGEST")
+          raw=$(docker buildx imagetools inspect --raw "$CANDIDATE@$DIGEST")
           for arch in amd64 arm64; do
             # attestation manifests carry platform "unknown" and are never selected here
             d=$(jq -er --arg a "$arch" \
@@ -176,7 +186,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ env.IMAGE }}@${{ steps.platforms.outputs.amd64 }}
+          image-ref: ${{ env.CANDIDATE }}@${{ steps.platforms.outputs.amd64 }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
@@ -185,7 +195,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: image
-          image-ref: ${{ env.IMAGE }}@${{ steps.platforms.outputs.arm64 }}
+          image-ref: ${{ env.CANDIDATE }}@${{ steps.platforms.outputs.arm64 }}
           severity: HIGH,CRITICAL
           ignore-unfixed: true
           exit-code: "1"
@@ -198,9 +208,40 @@ jobs:
           set -euo pipefail
           while IFS= read -r tag; do
             [ -n "$tag" ] || continue
-            docker buildx imagetools create --tag "$tag" "$IMAGE@$DIGEST"
+            docker buildx imagetools create --tag "$tag" "$CANDIDATE@$DIGEST"
             # the tag must point at exactly the scanned index (raw manifest hash = digest)
             actual="sha256:$(docker buildx imagetools inspect --raw "$tag" | sha256sum | cut -d" " -f1)"
             test "$actual" = "$DIGEST"
             echo "released $tag -> $actual"
           done <<< "$TAGS"
+
+  cleanup-candidates:
+    # registry hygiene: a rejected candidate disappears right away, successful candidates
+    # are kept for 7 days (the release package is never touched here)
+    needs: [what, image]
+    if: ${{ always() && needs.what.result == 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      packages: write
+    continue-on-error: true
+    steps:
+      - name: Remove rejected and expired candidates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+          PKG: ${{ github.event.repository.name }}-candidate
+          IMAGE_RESULT: ${{ needs.image.result }}
+          RUN_TAG: run-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          base="/orgs/$OWNER/packages/container/$PKG"
+          gh api "$base/versions?per_page=100" > versions.json 2>/dev/null || {
+            echo "no candidate package yet"; exit 0; }
+          cutoff=$(date -u -d "7 days ago" +%Y-%m-%dT%H:%M:%SZ)
+          jq -r --arg run "$RUN_TAG" --arg cutoff "$cutoff" --arg failed "$IMAGE_RESULT" '
+            .[] | select(
+              ((.metadata.container.tags // []) | index($run)) and $failed != "success"
+              or .updated_at < $cutoff
+            ) | .id' versions.json | while read -r id; do
+            gh api -X DELETE "$base/versions/$id" && echo "deleted candidate version $id"
+          done

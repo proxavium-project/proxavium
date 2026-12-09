@@ -1,0 +1,11 @@
+# Known, deliberate exceptions for the Trivy scans. Each entry needs a reason -
+# do not collect blanket exceptions here.
+
+# DS-0002 "Specify at least 1 USER command in Dockerfile with non-root user":
+# the container entrypoint runs as root by design for now - the nginx master binds
+# ports 80/443, reads the certbot lineages and supervises certbot/uvicorn; the nginx
+# workers drop to the "nginx" user. Reducing container privileges (rootless image,
+# capabilities) is an open architecture task from the security review; resolving it
+# removes this exception.
+AVD-DS-0002
+DS-0002

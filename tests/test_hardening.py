@@ -632,6 +632,8 @@ def test_library_errors_become_fixed_texts(base):
     assert notify.safe_error(httpx.ConnectError("GET https://user:pw@h.example")) == "HTTP transport error"
     assert notify.safe_error(smtplib.SMTPAuthenticationError(535, b"5.7.8 bad password hunter2")) == "SMTP error 535"
     assert "hunter2" not in notify.safe_error(smtplib.SMTPAuthenticationError(535, b"hunter2"))
+    assert notify.safe_error(RuntimeError("HTTP 403")) == "HTTP 403"          # our own _raise_http() text
+    assert notify.safe_error(RuntimeError("HTTP 403 https://h/t/tok")) == ""  # anything else: class name only
     assert notify.safe_error(ValueError("odd")) == ""
 
 

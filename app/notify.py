@@ -91,14 +91,17 @@ def _raise_http(r) -> None:
 
 
 def safe_error(e: Exception) -> str:
-    """A fixed, library-independent error text. Free text from exceptions can quote URLs,
-    headers or server responses - and with them secrets. scrub_error() stays as a second
-    layer for the remaining generic case, never as the only boundary."""
+    """A fixed, library-independent error text, or "" when there is no safe mapping - the
+    caller then falls back to the exception class name alone. Free text from exceptions can
+    quote URLs, headers or server responses - and with them secrets - so none is ever kept.
+    scrub_error() remains available as an extra layer wherever free text is unavoidable."""
     import smtplib
     import socket
     import ssl as ssl_mod
 
     import httpx
+    if isinstance(e, RuntimeError) and re.fullmatch(r"HTTP \d+", str(e)):
+        return str(e)                               # our own _raise_http() texts
     if isinstance(e, httpx.TimeoutException):
         return "HTTP timeout"
     if isinstance(e, httpx.RequestError):
@@ -294,7 +297,9 @@ def process_queue(limit: int = 20) -> int:
             try:
                 send(ch, row.event)
             except Exception as e:  # noqa: BLE001
-                err = safe_error(e) or scrub_error(f"{e.__class__.__name__}: {e}", ch)[:500]
+                # no free text in the generic path either: exception messages of unknown origin
+                # can quote URLs or headers, so only the class name is kept (SEC-013)
+                err = safe_error(e) or f"Error ({e.__class__.__name__})"
                 row.attempts += 1
                 row.last_error = err
                 row.next_try = now + retry_delay(row.attempts)
