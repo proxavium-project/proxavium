@@ -131,7 +131,7 @@ def render(db: Session) -> dict[str, str]:
         if not a:
             return None
         return dict(id=a.id, satisfy=a.satisfy, default_action=a.default_action,
-                    rules=a.rules, users=a.users, realm=re.sub(r'["\\]', "", a.name) or _("Geschützt"))
+                    rules=a.rules, users=a.users, realm=re.sub(r'["\\\x00-\x1f]', "", a.name) or _("Geschützt"))
 
     certificates = {c.id: c for c in db.scalars(select(Certificate))}
 
@@ -146,7 +146,7 @@ def render(db: Session) -> dict[str, str]:
         h3 = bool(ssl and h.http3 and http3_ok)
         any_http3 = any_http3 or h3
         files[f"http.d/host-{h.id}.conf"] = _jinja.get_template("host.conf.j2").render(
-            h=h, ssl=ssl, acl=acl_ctx(h.access_list_id), http3=h3,
+            h=h, ssl=ssl, cert_missing=bool(h.certificate_id and not ssl), acl=acl_ctx(h.access_list_id), http3=h3,
             servers=_servers_with_state("host", h.id, h.servers, h.health), **common)
 
     # The QUIC listener with "reuseport" may appear only once per port → in the default server

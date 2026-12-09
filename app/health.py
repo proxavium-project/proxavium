@@ -28,6 +28,21 @@ class ServerState:
     latency_ms: float | None = None
 
 
+_VERIFY_CTX = None
+
+
+def _verify_ctx():
+    """Chain check against the system trust store. The name is not checked here, because health
+    checks dial the backend by IP – nginx itself verifies the name (proxy_ssl_name $host)."""
+    global _VERIFY_CTX
+    if _VERIFY_CTX is None:
+        import ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        _VERIFY_CTX = ctx
+    return _VERIFY_CTX
+
+
 @dataclass
 class Target:
     kind: str           # host | stream
@@ -36,6 +51,7 @@ class Target:
     hc: dict
     scheme: str = "http"
     host_header: str | None = None
+    verify: bool = False   # verify the TLS certificate of HTTPS backends (mirrors the host setting)
 
 
 @dataclass
@@ -77,8 +93,8 @@ class Monitor:
                 headers = {"User-Agent": "Proxavium-HealthCheck"}
                 if t.host_header:
                     headers["Host"] = t.host_header
-                r = httpx.get(url, headers=headers, timeout=timeout, verify=False, follow_redirects=False,
-                              trust_env=False)
+                r = httpx.get(url, headers=headers, timeout=timeout, verify=_verify_ctx() if t.verify else False,
+                              follow_redirects=False, trust_env=False)
                 lo, _, hi = t.hc.get("expect", "200-399").partition("-")
                 if not int(lo) <= r.status_code <= int(hi or lo):
                     return False, f"HTTP {r.status_code}", (time.monotonic() - start) * 1000
@@ -96,8 +112,8 @@ class Monitor:
             for h in db.scalars(select(ProxyHost).where(ProxyHost.enabled.is_(True), ProxyHost.kind == "proxy")):
                 if h.health.get("enabled"):
                     for s in h.servers:
-                        targets.append(Target("host", h.id, s["address"], h.health,
-                                              h.upstream_scheme, h.domains[0] if h.domains else None))
+                        targets.append(Target("host", h.id, s["address"], h.health, h.upstream_scheme,
+                                              h.domains[0] if h.domains else None, bool(h.upstream_verify)))
             for st in db.scalars(select(Stream).where(Stream.enabled.is_(True))):
                 if st.health.get("enabled") and st.protocol != "udp":
                     for s in st.servers:

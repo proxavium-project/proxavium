@@ -20,6 +20,14 @@ USERNAME_RE = re.compile(r"^[A-Za-z0-9._@-]{1,64}$")
 EXPECT_RE = re.compile(r"^\d{3}(-\d{3})?$")
 
 
+def _is_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value.strip("[]"))
+        return True
+    except ValueError:
+        return False
+
+
 def validate_address(value: str) -> str:
     """host:port, ipv4:port or [ipv6]:port"""
     value = value.strip()
@@ -88,6 +96,7 @@ class ProxyHostIn(BaseModel):
     domains: list[str] = Field(min_length=1, max_length=100)
     enabled: bool = True
     upstream_scheme: Literal["http", "https"] = "http"
+    upstream_verify: bool = False   # proxy_ssl_verify: check the backend certificate against the system trust store
     lb_method: LbMethod = "round_robin"
     servers: list[UpstreamServer] = Field(default_factory=list, max_length=64)
     health: HealthCheck = Field(default_factory=HealthCheck)
@@ -273,13 +282,13 @@ class DnsCredentialIn(BaseModel):
 
 
 class LoginIn(BaseModel):
-    username: str
-    password: str
-    totp: str = ""   # code from the authenticator app or a recovery code
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=256)
+    totp: str = Field("", max_length=64)   # code from the authenticator app or a recovery code
 
 
 class TotpSetupIn(BaseModel):
-    password: str
+    password: str = Field(max_length=256)
 
 
 class TotpCodeIn(BaseModel):
@@ -287,7 +296,7 @@ class TotpCodeIn(BaseModel):
 
 
 class TotpDisableIn(BaseModel):
-    password: str
+    password: str = Field(max_length=256)
     code: str = Field(min_length=6, max_length=32)
 
 
@@ -304,7 +313,7 @@ class UserIn(BaseModel):
 
 
 class PasswordChangeIn(BaseModel):
-    current_password: str
+    current_password: str = Field(max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
 
 
@@ -432,7 +441,7 @@ class ChannelIn(BaseModel):
     @model_validator(mode="after")
     def _check(self) -> "ChannelIn":
         c = {k: (v.strip() if isinstance(v, str) else v) for k, v in self.config.items()}
-        need = {"email": ["host", "recipients"], "webhook": ["url"], "ntfy": ["url", "topic"], "gotify": ["url"],
+        need = {"email": ["host", "recipients"], "webhook": [], "ntfy": ["url", "topic"], "gotify": ["url"],
                 "discord": [], "telegram": ["chat_id"]}[self.type]
         for k in need:
             if not c.get(k):
@@ -443,16 +452,39 @@ class ChannelIn(BaseModel):
             if not rec or any(not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", r) for r in rec):
                 raise ValueError(_("Empfänger: gültige E-Mail-Adressen angeben"))
             c["recipients"] = rec
+            # no line breaks or control characters in anything that becomes an SMTP command or header
+            host = str(c.get("host") or "").rstrip(".")
+            if not HOSTNAME_RE.fullmatch(host) and not _is_ip(host):
+                raise ValueError(_("SMTP-Server: Hostname oder IP-Adresse angeben"))
+            c["host"] = host
+            if c.get("sender") and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", str(c["sender"])):
+                raise ValueError(_("Absender: gültige E-Mail-Adresse angeben"))
+            if any(ch in str(c.get("username") or "") for ch in "\r\n\x00"):
+                raise ValueError(_("Benutzername enthält ungültige Zeichen"))
             c["port"] = int(c.get("port") or 587)
+            if not 1 <= c["port"] <= 65535:
+                raise ValueError(_("Ungültiger Port: {port}", port=c["port"]))
             if c.get("security", "starttls") not in ("starttls", "tls", "none"):
                 raise ValueError(_("Verschlüsselung: starttls, tls oder none"))
             c.setdefault("security", "starttls")
+            c["verify_tls"] = bool(c.get("verify_tls", True))
+        if self.type == "ntfy" and not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", str(c.get("topic") or "")):
+            raise ValueError(_("ntfy-Thema: nur Buchstaben, Ziffern und . _ -"))
+        if self.type == "telegram" and not re.fullmatch(r"@?[A-Za-z0-9_-]{1,64}", str(c.get("chat_id") or "")):
+            raise ValueError(_("Chat-ID: Zahl oder Name wie @kanal"))
         for k in ("url",):
             if c.get(k) and not re.fullmatch(r"https?://[^\s'\"<>]+", c[k]):
                 raise ValueError(_("Adresse muss mit http:// oder https:// beginnen"))
         if self.type == "discord" and self.secrets.get("url") and not self.secrets["url"].startswith("https://"):
             raise ValueError(_("Discord-Webhook-Adresse muss mit https:// beginnen"))
-        keep = {"email": ["host", "port", "security", "username", "sender", "recipients"], "webhook": ["url"],
+        if self.type == "webhook" and c.get("url"):
+            # older exports and scripts still deliver the URL in the plain config: it belongs in
+            # the encrypted secrets (it often carries the access token) and never in the database
+            self.secrets.setdefault("url", str(c.pop("url")))
+        if self.type == "webhook" and self.secrets.get("url") \
+                and not re.fullmatch(r"https?://[^\s'\"<>]+", self.secrets["url"]):
+            raise ValueError(_("Adresse muss mit http:// oder https:// beginnen"))
+        keep = {"email": ["host", "port", "security", "username", "sender", "recipients", "verify_tls"], "webhook": [],
                 "ntfy": ["url", "topic"], "gotify": ["url"], "discord": [], "telegram": ["chat_id"]}[self.type]
         self.config = {k: v for k, v in c.items() if k in keep}
         self.secrets = {k: v.strip() for k, v in self.secrets.items() if isinstance(v, str)}
@@ -472,3 +504,30 @@ class ApiKeyIn(BaseModel):
 
 class LanguageIn(BaseModel):
     language: Literal["de", "en"]
+
+
+class TransferExportIn(BaseModel):
+    include_secrets: bool = False          # DNS values, channel secrets, password hashes, certificate material
+    include_users: bool = False            # only together with include_secrets
+    passphrase: str = Field("", max_length=1024)
+    password: str = Field("", max_length=256)   # re-confirmation, required with include_secrets
+    totp: str = Field("", max_length=64)
+
+
+class TransferPlanIn(BaseModel):
+    token: str = Field(min_length=8, max_length=64)
+    mode: Literal["merge", "replace"] = "merge"
+    decisions: dict[str, Literal["keep", "import"]] = Field(default_factory=dict)
+    include_settings: bool = False
+    include_users: bool = True
+    request_certs: bool = False
+
+
+class TransferApplyIn(TransferPlanIn):
+    password: str = Field("", max_length=256)
+    totp: str = Field("", max_length=64)
+
+
+class ConfirmIn(BaseModel):
+    password: str = Field("", max_length=256)
+    totp: str = Field("", max_length=64)

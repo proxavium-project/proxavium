@@ -1,7 +1,11 @@
-# Host #{{ h.id }}: {{ h.domains | join(", ") }}{% if h.comment %} – {{ h.comment | replace("\n", " ") }}{% endif %}
+# Host #{{ h.id }}: {{ h.domains | join(", ") }}{% if h.comment %} – {{ h.comment | replace("\r", " ") | replace("\n", " ") }}{% endif %}
 
 {% macro access(acl) %}
 {% if acl %}
+{% if not acl.rules and not acl.users %}
+    # the assigned access list has neither IP rules nor users (e.g. imported without secrets) – fail closed
+    deny all;
+{% endif %}
 {% if acl.rules and acl.users %}
     satisfy {{ acl.satisfy }};
 {% endif %}
@@ -45,13 +49,28 @@
 {% if h.upstream_scheme == "https" %}
         proxy_ssl_server_name on;
         proxy_ssl_name $host;
+{% if h.upstream_verify %}
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 3;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+{% endif %}
 {% endif %}
     }
 {% else %}
 {{ access(acl) }}
+{% if acl %}
+    location / {
+        # access checks run before try_files picks the fallback; a plain "return" would skip them
+        try_files /.proxavium-acl-gate @proxavium_redirect;
+    }
+    location @proxavium_redirect {
+        return {{ h.redirect_code }} {{ h.redirect_target }}{% if h.preserve_path %}$request_uri{% endif %};
+    }
+{% else %}
     location / {
         return {{ h.redirect_code }} {{ h.redirect_target }}{% if h.preserve_path %}$request_uri{% endif %};
     }
+{% endif %}
 {% endif %}
 {% if h.custom_config %}
 
@@ -93,6 +112,14 @@ server {
 
     location / {
         return 301 https://$host$request_uri;
+    }
+    access_log {{ log_dir }}/host-{{ h.id }}.access.log proxavium;
+{% elif cert_missing %}
+
+    # A certificate is assigned but its files are missing (e.g. incomplete restore).
+    # Fail closed: never serve the backend unencrypted, only the ACME challenge above.
+    location / {
+        return 503;
     }
     access_log {{ log_dir }}/host-{{ h.id }}.access.log proxavium;
 {% else %}

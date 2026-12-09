@@ -1,4 +1,4 @@
-"""PostgreSQL-Datenmodell (SQLAlchemy 2)."""
+"""PostgreSQL data model (SQLAlchemy 2)."""
 from __future__ import annotations
 
 import contextvars
@@ -113,6 +113,7 @@ class ProxyHost(Base):
     servers: Mapped[list] = mapped_column(JSONB, default=list)
     health: Mapped[dict] = mapped_column(JSONB, default=dict)
     websockets: Mapped[bool] = mapped_column(Boolean, default=True)
+    upstream_verify: Mapped[bool] = mapped_column(Boolean, default=False)  # verify the TLS certificate of HTTPS backends
     client_max_body_size: Mapped[str] = mapped_column(String(16), default="10m")
     read_timeout: Mapped[int] = mapped_column(Integer, default=60)
     # Redirect
@@ -236,6 +237,7 @@ _UPGRADES = [
     "ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes JSONB NOT NULL DEFAULT '[]'",
     "ALTER TABLE proxy_hosts ADD COLUMN IF NOT EXISTS target_label VARCHAR(64) NOT NULL DEFAULT ''",
     "ALTER TABLE proxy_hosts ADD COLUMN IF NOT EXISTS http3 BOOLEAN NOT NULL DEFAULT false",
+    "ALTER TABLE proxy_hosts ADD COLUMN IF NOT EXISTS upstream_verify BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS challenge VARCHAR(8) NOT NULL DEFAULT 'http'",
     "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS dns_credential_id INTEGER "
     "REFERENCES dns_credentials(id) ON DELETE RESTRICT",

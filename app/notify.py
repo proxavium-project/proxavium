@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import os
 import smtplib
+import ssl
 import socket
 import threading
 import uuid
@@ -36,8 +38,12 @@ TYPES = {
     "discord": "Discord", "telegram": "Telegram",
 }
 # Which fields are secrets (encrypted, never returned)?
-SECRET_FIELDS = {"email": ["password"], "webhook": ["token"], "ntfy": ["token"], "gotify": ["token"],
+SECRET_FIELDS = {"email": ["password"], "webhook": ["url", "token"], "ntfy": ["token"], "gotify": ["token"],
                  "discord": ["url"], "telegram": ["bot_token"]}
+# Which of them are required? Webhook URLs often carry the access token in the path
+# (Slack, Teams, n8n), so the URL itself is stored encrypted like the Discord one.
+REQUIRED_SECRETS = {"email": ["password"], "webhook": ["url"], "ntfy": [], "gotify": ["token"],
+                    "discord": ["url"], "telegram": ["bot_token"]}
 ALL_KINDS = ["dnssec", "address", "caa", "dane", "tls", "cert", "health", "nginx"]
 
 # Runtime state per channel (last delivery / last error)
@@ -57,6 +63,60 @@ def public_channels(db: Session) -> list[dict]:
                     "secret_set": {k: bool(secrets.get(k)) for k in SECRET_FIELDS[ch["type"]]},
                     **state.get(ch["id"], {})})
     return out
+
+
+def scrub_error(err: str, ch: dict) -> str:
+    """Error texts from libraries can contain the target address, and with it the token inside a
+    webhook URL. Nothing secret may end up in the audit log, the UI or the container log.
+    Callers scrub BEFORE truncating, otherwise a cut-off token would no longer be recognised."""
+    for v in _secrets(ch).values():
+        if not isinstance(v, str) or len(v) < 4:
+            continue
+        if v in err:
+            err = err.replace(v, "…")
+        if "://" in v:
+            # URL secrets: also the path and query parts on their own (libraries often quote only
+            # a fragment of the URL in their error texts)
+            for part in re.split(r"[/?&=#]", v.split("://", 1)[1])[1:]:
+                if len(part) >= 6 and part in err:
+                    err = err.replace(part, "…")
+    return err
+
+
+def _raise_http(r) -> None:
+    """Status code only: response bodies AND the HTTP/1.1 reason phrase are chosen freely by the
+    target server, so neither is ever stored in logs or the audit trail (SEC-013)."""
+    if r.status_code >= 300:
+        raise RuntimeError(f"HTTP {r.status_code}")
+
+
+def safe_error(e: Exception) -> str:
+    """A fixed, library-independent error text, or "" when there is no safe mapping - the
+    caller then falls back to the exception class name alone. Free text from exceptions can
+    quote URLs, headers or server responses - and with them secrets - so none is ever kept.
+    scrub_error() remains available as an extra layer wherever free text is unavoidable."""
+    import smtplib
+    import socket
+    import ssl as ssl_mod
+
+    import httpx
+    if isinstance(e, RuntimeError) and re.fullmatch(r"HTTP \d+", str(e)):
+        return str(e)                               # our own _raise_http() texts
+    if isinstance(e, httpx.TimeoutException):
+        return "HTTP timeout"
+    if isinstance(e, httpx.RequestError):
+        return "HTTP transport error"
+    if isinstance(e, ssl_mod.SSLError):
+        return "TLS error"
+    if isinstance(e, smtplib.SMTPResponseException):
+        return f"SMTP error {e.smtp_code}"          # code only, never the server's text
+    if isinstance(e, smtplib.SMTPException):
+        return f"SMTP error ({e.__class__.__name__})"
+    if isinstance(e, (socket.timeout, TimeoutError)):
+        return "Connection timeout"
+    if isinstance(e, OSError) and not isinstance(e, socket.timeout):
+        return f"Connection error ({e.__class__.__name__})"
+    return ""   # no safe mapping: the caller scrubs the generic text
 
 
 def _secrets(ch: dict) -> dict:
@@ -84,7 +144,7 @@ def save_channel(db: Session, data: dict, channel_id: str | None = None) -> dict
     ch = {"id": existing["id"] if existing else uuid.uuid4().hex[:12], "type": data["type"], "name": data["name"],
           "enabled": data.get("enabled", True), "kinds": data.get("kinds") or ALL_KINDS,
           "config": data.get("config") or {}, "secret": crypto.encrypt_json(secrets) if secrets else ""}
-    missing = [k for k in SECRET_FIELDS[ch["type"]] if not secrets.get(k)]
+    missing = [k for k in REQUIRED_SECRETS[ch["type"]] if not secrets.get(k)]
     if missing:
         raise ValueError(_("Fehlende Angabe: {fields}", fields=", ".join(_(FIELD_DE[k]) if k in FIELD_DE else k for k in missing)))
     if existing:
@@ -93,6 +153,26 @@ def save_channel(db: Session, data: dict, channel_id: str | None = None) -> dict
         channels.append(ch)
     _store(db, row, channels)
     return ch
+
+
+def migrate_webhook_urls(db: Session) -> None:
+    """One-off: webhook target addresses used to live in the plain config. They often contain
+    access tokens (Slack, Teams, n8n), so they move into the encrypted secrets."""
+    row = db.get(Setting, "notify_channels")
+    changed = False
+    channels = list(row.value) if row else []
+    for i, ch in enumerate(channels):
+        if ch.get("type") != "webhook" or not (ch.get("config") or {}).get("url"):
+            continue
+        secrets = _secrets(ch)
+        if not secrets.get("url"):
+            secrets["url"] = ch["config"]["url"]
+        cfg = {k: v for k, v in ch["config"].items() if k != "url"}
+        channels[i] = {**ch, "config": cfg, "secret": crypto.encrypt_json(secrets)}
+        changed = True
+    if changed:
+        _store(db, row, channels)
+        log.info("Webhook addresses moved into the encrypted channel secrets")
 
 
 def delete_channel(db: Session, channel_id: str) -> bool:
@@ -217,7 +297,9 @@ def process_queue(limit: int = 20) -> int:
             try:
                 send(ch, row.event)
             except Exception as e:  # noqa: BLE001
-                err = f"{e.__class__.__name__}: {e}"[:500]
+                # no free text in the generic path either: exception messages of unknown origin
+                # can quote URLs or headers, so only the class name is kept (SEC-013)
+                err = safe_error(e) or f"Error ({e.__class__.__name__})"
                 row.attempts += 1
                 row.last_error = err
                 row.next_try = now + retry_delay(row.attempts)
@@ -256,7 +338,7 @@ def send(ch: dict, ev: dict) -> None:
     with httpx.Client(timeout=TIMEOUT) as http:
         if t == "webhook":
             headers = {"Authorization": f"Bearer {sec['token']}"} if sec.get("token") else {}
-            r = http.post(cfg["url"], headers=headers, json={
+            r = http.post(sec.get("url") or cfg.get("url", ""), headers=headers, json={
                 "source": "proxavium", "instance": INSTANCE, "event": ev["kind"], "subject": ev["subject"],
                 "status": ev["status"], "previous": ev.get("previous"), "problem": problem,
                 "message": ev.get("message", ""), "title": subject, "time": ev.get("ts")})
@@ -277,8 +359,7 @@ def send(ch: dict, ev: dict) -> None:
                           json={"chat_id": cfg["chat_id"], "text": f"{'🔴' if problem else '🟢'} {subject}\n{text}"})
         else:
             raise ValueError(_("Unbekannter Kanaltyp {t}", t=t))
-        if r.status_code >= 300:
-            raise RuntimeError(f"HTTP {r.status_code}: {r.text[:200]}")
+        _raise_http(r)
 
 
 def _send_email(cfg: dict, sec: dict, subject: str, text: str) -> None:
@@ -290,11 +371,17 @@ def _send_email(cfg: dict, sec: dict, subject: str, text: str) -> None:
     msg["Message-ID"] = make_msgid(domain=INSTANCE if "." in INSTANCE else "proxavium.local")
     msg.set_content(text)
     host, port, security = cfg["host"], int(cfg.get("port") or 587), cfg.get("security", "starttls")
-    cls = smtplib.SMTP_SSL if security == "tls" else smtplib.SMTP
-    with cls(host, port, timeout=TIMEOUT) as smtp:
+    # Validating TLS context: without it the stdlib does not check certificate or hostname and
+    # credentials could be read along the way. verify_tls=False keeps internal servers usable.
+    ctx = ssl.create_default_context()
+    if not cfg.get("verify_tls", True):
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    with (smtplib.SMTP_SSL(host, port, timeout=TIMEOUT, context=ctx) if security == "tls"
+          else smtplib.SMTP(host, port, timeout=TIMEOUT)) as smtp:
         smtp.ehlo()
         if security == "starttls":
-            smtp.starttls()
+            smtp.starttls(context=ctx)
             smtp.ehlo()
         if cfg.get("username"):
             smtp.login(cfg["username"], sec.get("password", ""))

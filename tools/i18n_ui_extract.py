@@ -53,6 +53,9 @@ class P(HTMLParser):
 
 # texts that stay the same in every language (names, codes, examples, protocol terms)
 IGNORE = {
+    "WebSockets", "Timeout", "HTTP/2", "HTTP/3", "HSTS",
+    "FAIL",
+    "cfgExport", "cfgImport", "cfgRestore",
     "GitHub", "Open Source (MIT)", "Website", "github.com/proxavium-project/proxavium",
     "Proxavium ",
     "Proxavium", "Prox", "avium", "DE", "EN", "nginx", "CrowdSec", "DNSSEC", "CAA", "DANE", "DANE/TLSA", "TLS", "TLSA",

@@ -4,6 +4,19 @@ class ApiError extends Error {
   constructor(message, nginxError, data) { super(message); this.nginxError = nginxError || ''; this.data = data || {}; }
 }
 
+// Field names shown for import conflicts ("differences: …")
+const CONFLICT_FIELDS = {
+  kind: 'Art', domains: 'Domains', enabled: 'Aktiv', upstream_scheme: 'Ziel-Protokoll', upstream_verify: 'Backend-TLS prüfen', lb_method: 'Verteilung',
+  servers: 'Ziel-Server', health: 'Health-Check', websockets: 'WebSockets', client_max_body_size: 'Max. Upload',
+  read_timeout: 'Timeout', redirect_target: 'Weiterleitungsziel', redirect_code: 'Statuscode', preserve_path: 'Pfad beibehalten',
+  certificate_id: 'Zertifikat', force_https: 'HTTPS erzwingen', http2: 'HTTP/2', http3: 'HTTP/3', hsts: 'HSTS',
+  access_list_id: 'Zugriffsliste', custom_config: 'Eigene Konfiguration', comment: 'Kommentar', target_label: 'Zielsystem',
+  listen_port: 'Port', protocol: 'Protokoll', proxy_timeout: 'Timeout', satisfy: 'Verknüpfung', default_action: 'Standardaktion',
+  rules: 'IP-Regeln', users: 'Benutzer', config: 'Einstellungen', kinds: 'Ereignisse', provider: 'Anbieter',
+  propagation_seconds: 'Wartezeit', values: 'Zugangsdaten', secret: 'Zugangsdaten', material: 'Zertifikatsmaterial',
+  password: 'Passwort und 2FA',
+};
+
 const FIELD_NAMES = {
   domains: 'Domains', servers: 'Server', address: 'Adresse', redirect_target: 'Weiterleitungsziel',
   client_max_body_size: 'Max. Upload', path: 'Pfad', expect: 'Erwarteter Status', listen_port: 'Port',
@@ -55,6 +68,10 @@ document.addEventListener('alpine:init', () => {
     ds: { state: null, onlyProblems: false, detail: null, hostDetail: null, settingsOpen: false, form: null, timer: null,
           tab: 'hosts', history: [], kinds: {}, histKind: '', histFilter: '' },
     notifyChannels: [], notifyTypes: {}, notifyKinds: {}, notifyQueue: null, apiKeys: [],
+    // configuration export & import
+    xfer: { file: null, passphrase: '', busy: false, error: '', needPass: false, token: null, plan: null, planBusy: false,
+            opts: { mode: 'merge', decisions: {}, include_settings: false, include_users: true, request_certs: false },
+            result: null, snapshots: [] },
     cs: { config: null, alerts: [], loading: false, error: '', since: '24h', active: false, manualOnly: false, search: '', lastLoad: 0 },
     ban: { value: '', duration: '4h', customDuration: '', type: 'ban', reason: '', bypass: false, allowlisted: false, error: '', busy: false },
     hostSort: (() => {
@@ -134,7 +151,7 @@ document.addEventListener('alpine:init', () => {
         if (v === 'crowdsec') await this.loadCrowdsec();
         if (v === 'checks') await this.loadDnssec();
         if (v === 'audit') await Promise.all([this.loadAudit(), this.loadList('hosts'), this.loadLog()]);
-        if (v === 'settings') await Promise.all([this.loadSettings(), this.loadList('users'), this.loadStatus(), this.load2fa(), this.loadChannels(), this.loadKeys()]);
+        if (v === 'settings') await Promise.all([this.loadSettings(), this.loadList('users'), this.loadStatus(), this.load2fa(), this.loadChannels(), this.loadKeys(), this.loadSnapshots()]);
       } catch (e) { this.toast(e.message, 'error'); }
     },
 
@@ -258,7 +275,7 @@ document.addEventListener('alpine:init', () => {
     // ------------------------------------------------------------------ hosts
     hostForm(h) {
       if (!h) {
-        return { id: null, kind: 'proxy', domains: [], enabled: true, upstream_scheme: 'http', lb_method: 'round_robin',
+        return { id: null, kind: 'proxy', domains: [], enabled: true, upstream_scheme: 'http', upstream_verify: false, lb_method: 'round_robin',
           servers: [blankServer()], health: blankHealth(), websockets: true, client_max_body_size: '10m', read_timeout: 60,
           target_label: '', redirect_target: '', redirect_code: 301, preserve_path: true, cert_choice: '', force_https: true, http2: true,
           hsts: false, http3: false, access_list_id: '', custom_config: '', comment: '', le_email: this.settings.le_email || '', le_challenge: 'http', le_dns_id: this.defaultDnsId() };
@@ -639,6 +656,100 @@ document.addEventListener('alpine:init', () => {
       if (r.overall === 'bogus' || r.overall === 'mixed' || r.expiring) return { cls: r.overall === 'bogus' ? 'bad' : 'warn', title: 'DNSSEC (Zone ' + r.zone + '): ' + (r.message || this.dsBadge(r.overall).text) };
       return null;   // unsigned / not public: no icon, to keep the list calm
     },
+    // ------------------------------------------------------------------ configuration export & import
+    async loadSnapshots() { this.xfer.snapshots = await this.api('GET', '/api/transfer/snapshots').catch(() => []); },
+    async openCfgExport() {
+      await this.load2fa().catch(() => {});
+      this.open('cfgExport', { include_secrets: false, include_users: false, passphrase: '', passphrase2: '', password: '', totp: '' });
+    },
+    doCfgExport() {
+      return this.submit(async () => {
+        const f = this.form;
+        if (f.include_secrets && f.passphrase !== f.passphrase2) throw new ApiError('Die Passphrasen stimmen nicht überein');
+        const r = await fetch('/api/transfer/export', { method: 'POST', credentials: 'same-origin',
+          headers: { 'X-Proxavium': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ include_secrets: f.include_secrets, include_users: f.include_secrets && f.include_users,
+                                 passphrase: f.include_secrets ? f.passphrase : '', password: f.password, totp: f.totp }) });
+        if (r.status === 401) { this.screen = 'login'; throw new ApiError('Bitte erneut anmelden'); }
+        if (!r.ok) { const d = await r.json().catch(() => ({})); throw new ApiError(formatDetail(d)); }
+        const name = ((r.headers.get('content-disposition') || '').match(/filename="([^"]+)"/) || [])[1] || 'proxavium-config.json';
+        const a = document.createElement('a'); a.href = URL.createObjectURL(await r.blob()); a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        this.toast(t('{name} heruntergeladen', { name }));
+        this.close();
+      });
+    },
+    async cfgUpload() {
+      const x = this.xfer;
+      if (!x.file) return;
+      x.busy = true; x.error = '';
+      try {
+        const fd = new FormData(); fd.append('file', x.file); fd.append('passphrase', x.passphrase);
+        const r = await this.api('POST', '/api/transfer/upload', fd, true);
+        x.token = r.token; x.plan = r.plan; x.result = null; x.needPass = false;
+        x.opts = { mode: 'merge', decisions: {}, include_settings: false, include_users: true, request_certs: false };
+        await this.load2fa().catch(() => {});
+        this.open('cfgImport', { password: '', totp: '' });
+      } catch (e) {
+        x.error = e.message; x.needPass = !!(e.data && e.data.passphrase_needed);
+      } finally { x.busy = false; }
+    },
+    cfgMode(mode) {
+      const o = this.xfer.opts;
+      o.mode = mode; o.include_settings = mode === 'replace';
+      this.cfgReplan();
+    },
+    cfgDecideAll(decision) {
+      for (const c of this.xfer.plan.conflicts) this.xfer.opts.decisions[c.id] = decision;
+      this.cfgReplan();
+    },
+    cfgReplan() {
+      clearTimeout(this._replanTimer);
+      this._replanTimer = setTimeout(async () => {
+        const x = this.xfer;
+        x.planBusy = true; this.formError = '';
+        try { x.plan = await this.api('POST', '/api/transfer/plan', { token: x.token, ...x.opts }); }
+        catch (e) { this.formError = e.message; }
+        finally { x.planBusy = false; }
+      }, 250);
+    },
+    cfgDecision(c) { return this.xfer.opts.decisions[c.id] || c.decision; },
+    cfgFields(c) { return (c.fields || []).map(f => CONFLICT_FIELDS[f] || f).join(', '); },
+    cfgEntity(e) {
+      return { proxy_hosts: 'Proxy-Hosts', streams: 'Streams', certificates: 'Zertifikate', access_lists: 'Zugriffslisten',
+               dns_credentials: 'DNS-Zugänge', notify_channels: 'Benachrichtigungskanäle', users: 'Benutzer',
+               settings: 'Einstellungen' }[e] || e;
+    },
+    cfgRows() {
+      const p = this.xfer.plan;
+      return p ? Object.entries(p.counts).filter(([, c]) => Object.values(c).some(v => v)).map(([e, c]) => ({ e, ...c })) : [];
+    },
+    cfgApply() {
+      return this.submit(async () => {
+        const x = this.xfer;
+        x.result = await this.api('POST', '/api/transfer/apply', { token: x.token, ...x.opts, password: this.form.password, totp: this.form.totp });
+        x.token = null; x.file = null; x.passphrase = '';
+        const input = document.getElementById('cfg-file'); if (input) input.value = '';
+        this.toast('Konfiguration importiert');
+        await Promise.all([this.loadStatus(), this.loadSettings(), this.loadSnapshots(), this.loadList('users'),
+                           this.loadChannels(), this.loadKeys()]).catch(() => {});
+      });
+    },
+    async openRestore(s) {
+      await this.load2fa().catch(() => {});
+      this.xfer.result = null;
+      this.open('cfgRestore', { snapshot: s, password: '', totp: '' });
+    },
+    doRestore() {
+      return this.submit(async () => {
+        this.xfer.result = await this.api('POST', `/api/transfer/snapshots/${encodeURIComponent(this.form.snapshot.name)}/restore`,
+                                          { password: this.form.password, totp: this.form.totp });
+        this.toast('Stand vor dem Import wiederhergestellt');
+        await Promise.all([this.loadStatus(), this.loadSettings(), this.loadSnapshots(), this.loadList('users')]).catch(() => {});
+      });
+    },
+    snapshotDate(s) { return this.certDate(s.created_at); },
+
     // project website: German site for the German UI, English site otherwise
     siteUrl() { return this.lang === 'de' ? 'https://proxavium.de' : 'https://proxavium.com'; },
     siteHost() { return this.siteUrl().replace('https://', ''); },
@@ -682,10 +793,10 @@ document.addEventListener('alpine:init', () => {
     },
     openChannel(c) {
       const allKinds = Object.keys(this.notifyKinds);
-      this.open('channel', c ? { id: c.id, type: c.type, name: c.name, enabled: c.enabled, kinds: [...c.kinds], config: { ...c.config,
+      this.open('channel', c ? { id: c.id, type: c.type, name: c.name, enabled: c.enabled, kinds: [...c.kinds], config: { verify_tls: true, ...c.config,
           recipients: Array.isArray(c.config.recipients) ? c.config.recipients.join(', ') : (c.config.recipients || '') },
           secrets: {}, secret_set: c.secret_set || {} }
-        : { id: null, type: 'email', name: '', enabled: true, kinds: allKinds, config: { security: 'starttls', port: 587 }, secrets: {}, secret_set: {} });
+        : { id: null, type: 'email', name: '', enabled: true, kinds: allKinds, config: { security: 'starttls', port: 587, verify_tls: true }, secrets: {}, secret_set: {} });
     },
     async saveChannel() {
       this.saving = true; this.formError = '';
