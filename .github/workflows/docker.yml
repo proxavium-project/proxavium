@@ -160,7 +160,9 @@ jobs:
           push: true
           tags: ${{ env.CANDIDATE }}:run-${{ github.run_id }}-${{ github.run_attempt }}
           labels: ${{ steps.meta.outputs.labels }}
-          build-args: PROXAVIUM_VERSION=${{ needs.what.outputs.version }}
+          build-args: |
+            PROXAVIUM_VERSION=${{ needs.what.outputs.version }}
+            SECURITY_REFRESH=${{ needs.what.outputs.date }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: true
