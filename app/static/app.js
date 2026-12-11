@@ -490,13 +490,14 @@ document.addEventListener('alpine:init', () => {
       if (!this.settings.le_email) await this.loadSettings().catch(() => {});
       await this.loadDns().catch(() => {});
       this.open('le', { domains: [...domains], email: this.settings.le_email || '', challenge: this.dnsCreds.length ? 'dns' : 'http',
-        dns_credential_id: this.defaultDnsId() });
+        dns_credential_id: this.defaultDnsId(), key_type: 'ec384' });
     },
     saveLE() {
       return this.submit(async () => {
         if (this.domainInput.trim()) this.addDomains();
         await this.api('POST', '/api/certificates/letsencrypt', { domains: this.form.domains, email: this.form.email,
-          challenge: this.form.challenge, dns_credential_id: this.form.challenge === 'dns' && this.form.dns_credential_id ? Number(this.form.dns_credential_id) : null });
+          challenge: this.form.challenge, dns_credential_id: this.form.challenge === 'dns' && this.form.dns_credential_id ? Number(this.form.dns_credential_id) : null,
+          key_type: this.form.key_type });
         this.toast('Zertifikat wird angefordert …'); this.close(); await Promise.all([this.loadList('certs'), this.loadDns()]);
       });
     },
@@ -508,6 +509,19 @@ document.addEventListener('alpine:init', () => {
         fd.append('name', this.form.name || certFile.name); fd.append('certificate', certFile); fd.append('key', keyFile);
         await this.api('POST', '/api/certificates/upload', fd, true);
         this.toast('Zertifikat hochgeladen'); this.close(); await this.loadList('certs');
+      });
+    },
+    keyTypeLabel(kt) {
+      return { ec256: 'ECDSA P-256', ec384: 'ECDSA P-384', rsa3072: 'RSA 3072', rsa4096: 'RSA 4096' }[kt] || 'ECDSA P-256';
+    },
+    openKeyType(c) {
+      this.open('keytype', { id: c.id, name: c.name, key_type: c.key_type || 'ec256' });
+    },
+    saveKeyType(renew) {
+      return this.submit(async () => {
+        await this.api('POST', `/api/certificates/${this.form.id}/key-type`, { key_type: this.form.key_type });
+        if (renew) await this.api('POST', `/api/certificates/${this.form.id}/renew`);
+        this.toast(renew ? 'Erneuerung gestartet' : 'Schlüsseltyp gespeichert'); this.close(); await this.loadList('certs');
       });
     },
     async renewCert(c) {

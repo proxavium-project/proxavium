@@ -157,6 +157,24 @@ def delete_files(cert: Certificate) -> None:
 
 
 # --------------------------------------------------------------------------- Let's Encrypt
+# certbot arguments per requested key type. P-384 is the default for new requests, following
+# Let's Encrypt's December 2026 recommendation that ACME clients default to 384-bit ECDSA.
+# Unknown or legacy values fall back to P-256, which is what all certificates got before the
+# key type became selectable.
+KEY_TYPES: dict[str, list[str]] = {
+    "ec256": ["--key-type", "ecdsa", "--elliptic-curve", "secp256r1"],
+    "ec384": ["--key-type", "ecdsa", "--elliptic-curve", "secp384r1"],
+    "rsa3072": ["--key-type", "rsa", "--rsa-key-size", "3072"],
+    "rsa4096": ["--key-type", "rsa", "--rsa-key-size", "4096"],
+}
+KEY_TYPE_DEFAULT = "ec384"
+KEY_TYPE_LABELS = {"ec256": "ECDSA P-256", "ec384": "ECDSA P-384", "rsa3072": "RSA 3072", "rsa4096": "RSA 4096"}
+
+
+def key_type_args(key_type: str | None) -> list[str]:
+    return KEY_TYPES.get(key_type or "", KEY_TYPES["ec256"])
+
+
 def _certbot_base(cmd: str) -> list[str]:
     le = settings.letsencrypt_dir
     return [settings.certbot_bin, cmd, "--non-interactive",
@@ -186,7 +204,7 @@ def build_command(db, cert: Certificate, force: bool) -> tuple[list[str], Path |
     cfg = get_settings(db)
     email = cfg.get("le_email") or ""
     cmd = _certbot_base("certonly") + [
-        "--cert-name", _le_name(cert.id), "--agree-tos", "--key-type", "ecdsa",
+        "--cert-name", _le_name(cert.id), "--agree-tos", *key_type_args(cert.key_type),
         "--expand", "--keep-until-expiring" if not force else "--force-renewal",
     ]
     cred_file: Path | None = None
@@ -440,11 +458,11 @@ EXPORT_FORMATS = {
 def _safe_name(cert: Certificate) -> str:
     import re
     base = (cert.domains[0] if cert.domains else cert.name).replace("*.", "wildcard.")
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._") or f"zertifikat-{cert.id}"
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", base).strip("._") or f"certificate-{cert.id}"
 
 
 def export(cert: Certificate, fmt: str, pfx_password: str = "", legacy: bool = False) -> tuple[bytes, str, str]:
-    """Liefert (Inhalt, Dateiname, MIME-Typ)."""
+    """Returns (content, file name, MIME type)."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.serialization import pkcs12
     if fmt not in EXPORT_FORMATS:

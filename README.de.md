@@ -27,6 +27,7 @@ Alles kommt in einem Docker-Compose-Stack: nginx, die Weboberfläche und Postgre
 - **Let's Encrypt:** Zertifikat mit einem Klick anfordern. Die Erneuerung läuft automatisch 30 Tage vor Ablauf. Eine Testumgebung (Staging) lässt sich zuschalten. Zwei Nachweisverfahren stehen zur Wahl:
   - *HTTP-Challenge* über Port 80.
   - *DNS-Challenge* über die API deines DNS-Anbieters: IONOS, Hetzner, INWX, netcup, Cloudflare, deSEC, DigitalOcean, OVH oder ein eigener DNS-Server per RFC 2136. Damit gehen auch **Wildcard-Zertifikate** und Server, die aus dem Internet nicht erreichbar sind. Die API-Schlüssel werden verschlüsselt gespeichert.
+- **Schlüsseltyp wählbar:** ECDSA P-384 als Standard – das folgt der Empfehlung von Let's Encrypt vom Dezember 2026 –, alternativ ECDSA P-256 oder RSA 3072/4096. Bei bestehenden Zertifikaten lässt sich der Typ über das ⋯-Menü umstellen; er gilt ab der nächsten Erneuerung, auf Wunsch sofort.
 - **Zertifikate ansehen und exportieren:**
   - Detailansicht mit Domains, Laufzeit, Aussteller, Schlüsseltyp, Fingerabdrücken und der kompletten Kette inklusive Prüfung, ob sie vollständig ist und der Schlüssel passt.
   - Export als `fullchain.pem`, `cert.pem`, `chain.pem`, `privkey.pem`, als Bundle (Schlüssel + Kette, z. B. für HAProxy) oder als **PFX/PKCS#12** mit Passwort. PFX gibt es modern (AES-256) oder für ältere Windows-Versionen (3DES).
@@ -277,7 +278,7 @@ Das Feld „Eigene nginx-Konfiguration“ erlaubt beliebige nginx-Direktiven. Je
 | `PROXAVIUM_DNSSEC_INTERVAL` | `6` | Stunden zwischen zwei automatischen DNSSEC-Prüfungen |
 | `PROXAVIUM_DOH_CLOUDFLARE` / `_QUAD9` / `_GOOGLE` | offizielle Adressen | Andere DoH-Adresse für den jeweiligen Resolver |
 | `PROXAVIUM_INSTANCE_NAME` | Container-Hostname | Name dieser Installation in Benachrichtigungen |
-| `PROXAVIUM_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Vertrauenswürdige Proxys für `X-Forwarded-For` (für die richtige Client-IP im Protokoll) |
+| `PROXAVIUM_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Vertrauenswürdige Proxys für `X-Forwarded-For` (für die richtige Client-IP im Protokoll). Nur eigene Proxys eintragen: Wer hier erlaubt ist, kann seine Client-IP fälschen – und damit auch die Login-Drossel umgehen |
 
 ### Sprache und Design
 
@@ -404,6 +405,8 @@ Unter *Einstellungen → Konfiguration exportieren und importieren* lässt sich 
 
 - *Zusammenführen:* Neue Einträge kommen hinzu, unveränderte werden übersprungen. Bei jedem Konflikt (gleicher Name, überschneidende Domains, gleicher Port …) entscheidest du pro Eintrag, ob die lokale Fassung bleibt oder die aus der Datei übernommen wird; die Vorschau zeigt, welche Felder sich unterscheiden. Alles, was es nur hier gibt, bleibt erhalten.
 - *Ersetzen:* Der Stand aus der Datei ersetzt die Konfiguration; Einträge, die es nur hier gibt, werden entfernt. Benutzer werden nie gelöscht, vorhandene ACME-Konten nie überschrieben.
+
+<p align="center"><img src="docs/screenshots/de/transfer.png" alt="Import prüfen: Zusammenführen oder Ersetzen, Änderungsliste und Konfliktentscheidung je Eintrag" width="900"></p>
 
 Einstellungen und Benutzer werden nur übernommen, wenn du die jeweilige Option anhakst. Importierte Werte durchlaufen dieselbe strenge Validierung wie die Formulare, und Shell-Befehle (certbot-Renewal-Hooks) werden aus importierten Erneuerungskonfigurationen entfernt. Let's-Encrypt-Zertifikate, deren Dateien nicht in der Datei stecken, lassen sich direkt nach dem Import neu anfordern. Lehnt nginx das Ergebnis ab, bleibt alles unverändert.
 

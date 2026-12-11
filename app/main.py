@@ -29,7 +29,7 @@ from .config import env, settings
 from .db import (AccessList, ApiKey, AuditLog, Certificate, DnsCredential, ProxyHost, Setting, Stream, User, UserSession, audit,
                  current_api_key, get_db, get_settings, init_db, session_scope)
 from .schemas import (AccessListIn, ApiKeyIn, ChannelIn, LanguageIn, DnsCredentialIn, LetsEncryptIn, LoginIn, PasswordChangeIn, ProxyHostIn,
-                      SettingsIn, StreamIn, TotpCodeIn, CertExportIn, CrowdsecConfigIn, CrowdsecDecisionIn, DnssecSettingsIn, TotpDisableIn, TotpSetupIn, UserIn,
+                      SettingsIn, StreamIn, TotpCodeIn, CertExportIn, CertKeyTypeIn, CrowdsecConfigIn, CrowdsecDecisionIn, DnssecSettingsIn, TotpDisableIn, TotpSetupIn, UserIn,
                       ConfirmIn, TransferApplyIn, TransferExportIn, TransferPlanIn)
 from .security import (COOKIE, check_login, create_session, current_user, destroy_session, hash_password, new_api_key, session_user,
                        htpasswd_hash, new_recovery_codes, throttle, token_hash, totp_match_step, totp_new_secret,
@@ -985,12 +985,13 @@ def create_le(data: LetsEncryptIn, me: User = Depends(current_user), db: Session
         else:
             db.add(Setting(key="le_email", value=data.email))
     c = Certificate(name=data.domains[0], provider="letsencrypt", domains=data.domains, status="pending",
-                    challenge=data.challenge,
+                    challenge=data.challenge, key_type=data.key_type,
                     dns_credential_id=data.dns_credential_id if data.challenge == "dns" else None)
     db.add(c)
     db.flush()
     audit(db, me.username, "cert.request", c.name,
-          ", ".join(data.domains) + (_(" (DNS-Challenge)") if data.challenge == "dns" else ""))
+          ", ".join(data.domains) + (_(" (DNS-Challenge)") if data.challenge == "dns" else "")
+          + f" – {certs.KEY_TYPE_LABELS[data.key_type]}")
     db.commit()
     certs.request_async(c.id)
     return _cert_out(c, db)
@@ -1065,6 +1066,18 @@ def cert_export(cert_id: int, data: CertExportIn, request: Request, me: User = D
     db.commit()
     return Response(content, media_type=mime, headers={
         "Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@app.post("/api/certificates/{cert_id}/key-type")
+def set_cert_key_type(cert_id: int, data: CertKeyTypeIn, me: User = Depends(current_user), db: Session = Depends(get_db)):
+    c = _get(db, Certificate, cert_id)
+    if c.provider != "letsencrypt":
+        raise HTTPException(400, _("Der Schlüsseltyp lässt sich nur bei Let's-Encrypt-Zertifikaten ändern"))
+    if c.key_type != data.key_type:
+        c.key_type = data.key_type
+        audit(db, me.username, "cert.update", c.name, _("Schlüsseltyp: {label}", label=certs.KEY_TYPE_LABELS[data.key_type]))
+        db.commit()
+    return _cert_out(c, db)
 
 
 @app.post("/api/certificates/{cert_id}/renew")

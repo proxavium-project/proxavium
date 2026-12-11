@@ -80,6 +80,7 @@ class Certificate(Base):
     dns_credential_id: Mapped[int | None] = mapped_column(
         ForeignKey("dns_credentials.id", ondelete="RESTRICT"), nullable=True)
     domains: Mapped[list] = mapped_column(JSONB, default=list)
+    key_type: Mapped[str] = mapped_column(String(8), default="ec384", server_default="ec256")  # see certs.KEY_TYPES
     status: Mapped[str] = mapped_column(String(16), default="pending")  # pending | valid | error
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     issuer: Mapped[str | None] = mapped_column(String(255), nullable=True)
@@ -241,6 +242,8 @@ _UPGRADES = [
     "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS challenge VARCHAR(8) NOT NULL DEFAULT 'http'",
     "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS dns_credential_id INTEGER "
     "REFERENCES dns_credentials(id) ON DELETE RESTRICT",
+    # existing rows were issued with certbot's former default (ECDSA P-256); new requests default to P-384
+    "ALTER TABLE certificates ADD COLUMN IF NOT EXISTS key_type VARCHAR(8) NOT NULL DEFAULT 'ec256'",
 ]
 
 

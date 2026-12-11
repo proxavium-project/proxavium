@@ -66,7 +66,7 @@ def setup(db):
     db.add(dns)
     db.flush()
     le = Certificate(name="example.com", provider="letsencrypt", challenge="dns", dns_credential_id=dns.id,
-                     domains=["example.com", "*.example.com"])
+                     domains=["example.com", "*.example.com"], key_type="rsa3072")
     custom = Certificate(name="intranet", provider="custom", domains=["nas.home.arpa"])
     db.add_all([le, custom])
     db.flush()
@@ -142,6 +142,7 @@ def test_round_trip_with_secrets(db, setup):
     for c in s.scalars(select(Certificate)):
         assert c.status == "valid" and certs.cert_files(c)          # material restored, also the LE lineage
     le = s.scalars(select(Certificate).where(Certificate.provider == "letsencrypt")).one()
+    assert le.key_type == "rsa3072"                       # requested key type survives the round trip
     conf = (settings.letsencrypt_dir / "renewal" / f"{certs._le_name(le.id)}.conf").read_text()
     assert f"/live/{certs._le_name(le.id)}/cert.pem" in conf
     assert (settings.letsencrypt_dir / "accounts" / "acme-v02.api.letsencrypt.org" / "directory" / "abc123"

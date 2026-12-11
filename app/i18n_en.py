@@ -10,6 +10,9 @@ STRINGS = {
     "Schlüssel + Zertifikat + Kette in einer Datei (z. B. für HAProxy)": "Key + certificate + chain in one file (e.g. for HAProxy)",
     "PFX / PKCS#12 mit Passwort (Windows, IIS, Exchange, Java …)": "PFX / PKCS#12 with password (Windows, IIS, Exchange, Java …)",
     "Noch nicht ausgestellt": "Not issued yet",
+    "Der Schlüsseltyp lässt sich nur bei Let's-Encrypt-Zertifikaten ändern":
+        "The key type can only be changed for Let's Encrypt certificates",
+    "Schlüsseltyp: {label}": "Key type: {label}",
     "Unbekannter Fehler": "Unknown error",
     "certbot meldete Erfolg, aber die Zertifikatsdateien fehlen": "certbot reported success, but the certificate files are missing",
     "Zertifikat {id} ausgestellt": "Certificate {id} issued",

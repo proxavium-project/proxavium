@@ -308,7 +308,7 @@
                 <td><button class="link-btn strong" :disabled="!c.active" @click="showCert(c)" x-text="c.name" title="Details anzeigen"></button></td>
                 <td><template x-for="d in c.domains" :key="d"><div x-text="d"></div></template></td>
                 <td><span x-text="c.provider === 'letsencrypt' ? 'Let\'s Encrypt' : 'Eigenes'"></span>
-                  <div class="muted small" x-show="c.provider === 'letsencrypt'" x-text="c.challenge === 'dns' ? 'DNS: ' + (c.dns_credential ? c.dns_credential.name : '?') : 'HTTP'"></div></td>
+                  <div class="muted small" x-show="c.provider === 'letsencrypt'" x-text="(c.challenge === 'dns' ? 'DNS: ' + (c.dns_credential ? c.dns_credential.name : '?') : 'HTTP') + ' · ' + keyTypeLabel(c.key_type)"></div></td>
                 <td><span class="badge" :class="certBadge(c).cls" x-text="certBadge(c).text"></span>
                   <button class="link-btn" x-show="c.status === 'error'" @click="showCertError(c)">Fehler anzeigen</button></td>
                 <td x-text="c.expires_at ? new Date(c.expires_at).toLocaleDateString('de-DE') : '–'"></td>
@@ -320,6 +320,7 @@
                     <summary class="btn ghost small">⋯</summary>
                     <div class="menu-list" @click="$el.parentElement.open = false">
                       <button x-show="c.provider === 'letsencrypt'" :disabled="c.status === 'pending'" @click="renewCert(c)">Jetzt erneuern</button>
+                      <button x-show="c.provider === 'letsencrypt'" @click="openKeyType(c)">Schlüsseltyp ändern …</button>
                       <button class="danger" @click="deleteCert(c)">Löschen</button>
                     </div>
                   </details>
@@ -1105,12 +1106,47 @@
           </template>
           <div class="alert error" x-show="form.challenge === 'http' && hasWildcard(form.domains)">Wildcard-Domains gehen nur mit der DNS-Challenge.</div>
           <p class="hint" x-show="form.challenge === 'http'">Die Domains müssen per DNS auf diesen Server zeigen, und Port 80 muss aus dem Internet erreichbar sein.</p>
+          <label>Schlüsseltyp
+            <select x-model="form.key_type">
+              <option value="ec384">ECDSA P-384 (empfohlen)</option>
+              <option value="ec256">ECDSA P-256</option>
+              <option value="rsa3072">RSA 3072</option>
+              <option value="rsa4096">RSA 4096</option>
+            </select>
+            <span class="hint">Let's Encrypt empfiehlt seit Dezember 2026 ECDSA mit 384 Bit. RSA nur, wenn sehr alte Clients zugreifen müssen.</span>
+          </label>
           <label>E-Mail (optional)<input type="email" x-model="form.email" placeholder="admin@example.com"></label>
           <div class="alert error" x-show="formError" x-text="formError"></div>
         </div>
         <footer>
           <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
           <button class="btn primary" :disabled="saving">Anfordern</button>
+        </footer>
+      </form>
+    </template>
+
+    <!-- ------------------------------------------------ key type -->
+    <template x-if="modal === 'keytype'">
+      <form class="modal" @submit.prevent="saveKeyType(false)">
+        <header><h2>Schlüsseltyp ändern</h2><button type="button" class="x" @click="close()">×</button></header>
+        <div class="body">
+          <p class="muted" x-text="form.name"></p>
+          <label>Schlüsseltyp
+            <select x-model="form.key_type">
+              <option value="ec384">ECDSA P-384 (empfohlen)</option>
+              <option value="ec256">ECDSA P-256</option>
+              <option value="rsa3072">RSA 3072</option>
+              <option value="rsa4096">RSA 4096</option>
+            </select>
+            <span class="hint">Let's Encrypt empfiehlt seit Dezember 2026 ECDSA mit 384 Bit.</span>
+          </label>
+          <p class="hint">„Speichern“ übernimmt den neuen Schlüsseltyp bei der nächsten automatischen Erneuerung. „Speichern und jetzt erneuern“ stellt das Zertifikat sofort neu aus – Let's Encrypt begrenzt allerdings, wie oft dasselbe Zertifikat pro Woche ausgestellt werden darf.</p>
+          <div class="alert error" x-show="formError" x-text="formError"></div>
+        </div>
+        <footer>
+          <button type="button" class="btn ghost" @click="close()">Abbrechen</button>
+          <button type="button" class="btn" :disabled="saving" @click="saveKeyType(true)">Speichern und jetzt erneuern</button>
+          <button class="btn primary" :disabled="saving">Speichern</button>
         </footer>
       </form>
     </template>
