@@ -231,6 +231,8 @@ class LetsEncryptIn(BaseModel):
     email: str = ""
     challenge: Literal["http", "dns"] = "http"
     dns_credential_id: int | None = None
+    # keep in sync with certs.KEY_TYPES; P-384 default per Let's Encrypt recommendation (Dec 2026)
+    key_type: Literal["ec256", "ec384", "rsa3072", "rsa4096"] = "ec384"
 
     @field_validator("domains")
     @classmethod
@@ -330,6 +332,10 @@ class SettingsIn(BaseModel):
         if self.le_email and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", self.le_email):
             raise ValueError(_("Ungültige E-Mail-Adresse"))
         return self
+
+
+class CertKeyTypeIn(BaseModel):
+    key_type: Literal["ec256", "ec384", "rsa3072", "rsa4096"]
 
 
 class CertExportIn(BaseModel):

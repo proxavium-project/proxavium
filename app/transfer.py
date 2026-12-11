@@ -148,6 +148,14 @@ def cert_key(provider: str, domains: list[str]) -> str:
     return f"{provider}:{','.join(sorted(d.lower() for d in domains))}"
 
 
+def _cert_key_type(item: dict) -> str:
+    """Requested key type from an imported certificate entry. Values go straight into the
+    certbot argument whitelist, so anything unknown (hand-edited files, future formats)
+    falls back to P-256 - the type every certificate had before it became selectable."""
+    kt = item.get("key_type")
+    return kt if isinstance(kt, str) and kt in certs.KEY_TYPES else "ec256"
+
+
 def _protos(p: str) -> set[str]:
     return {"tcp", "udp"} if p == "both" else {p}
 
@@ -307,6 +315,7 @@ def build(db: Session, *, include_secrets: bool, include_users: bool = False, pa
         "dns_credentials": [{"ref": ref[("dns", c.id)], "name": c.name, "provider": c.provider,
                              "propagation_seconds": c.propagation_seconds} for c in dns],
         "certificates": [{"ref": ref[("cert", c.id)], "name": c.name, "provider": c.provider, "challenge": c.challenge,
+                          "key_type": c.key_type,
                           "dns_credential": ref.get(("dns", c.dns_credential_id)), "domains": c.domains,
                           "status": c.status, "expires_at": c.expires_at.isoformat() if c.expires_at else None,
                           "issuer": c.issuer} for c in cert_rows],
@@ -736,8 +745,11 @@ def _apply_changes(db: Session, bundle: Bundle, opts: Options, res: _Result, wri
             kept_certs.add(local.id)
             if mat is None or _same_material(local, mat):
                 cert_map[item["ref"]] = local.id
-                if local.challenge != item.get("challenge", "http") or local.dns_credential_id != dns_id:
+                kt = _cert_key_type(item)
+                if local.challenge != item.get("challenge", "http") or local.dns_credential_id != dns_id \
+                        or local.key_type != kt:
                     local.challenge, local.dns_credential_id = item.get("challenge", "http"), dns_id
+                    local.key_type = kt
                     res.counts["certificates"]["update"] += 1
                 else:
                     res.counts["certificates"]["same"] += 1
@@ -749,6 +761,7 @@ def _apply_changes(db: Session, bundle: Bundle, opts: Options, res: _Result, wri
                 res.counts["certificates"]["keep"] += 1
                 continue
         c = Certificate(name=item["name"], provider=item["provider"], challenge=item.get("challenge", "http"),
+                        key_type=_cert_key_type(item),
                         dns_credential_id=dns_id, domains=item["domains"], status="pending")
         db.add(c)
         db.flush()

@@ -24,7 +24,9 @@ from .i18n import _
 DURATION_RE = re.compile(r"^(\d+h)?(\d+m)?(\d+s)?$")
 # On login the LAPI requires a User-Agent of the form "Name/Version" (exactly one "/") and
 # otherwise rejects with "incorrect Username or Password" (pkg/apiserver/middlewares/v1/jwt.go).
-USER_AGENT = "proxavium/1.0.0"
+import os as _os
+
+USER_AGENT = f"proxavium/{_os.environ.get('PROXAVIUM_VERSION', 'dev').replace('/', '-') or 'dev'}"
 
 
 class LapiError(Exception):

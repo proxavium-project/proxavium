@@ -27,6 +27,7 @@ Everything ships in one Docker Compose stack: nginx, the web interface and Postg
 - **Let's Encrypt:** request a certificate with one click. Renewal runs automatically 30 days before expiry. A staging environment can be enabled. Two challenge types are available:
   - *HTTP challenge* over port 80.
   - *DNS challenge* via the API of your DNS provider: IONOS, Hetzner, INWX, netcup, Cloudflare, deSEC, DigitalOcean, OVH or your own DNS server via RFC 2136. This also enables **wildcard certificates** and servers that are not reachable from the internet. API keys are stored encrypted.
+- **Selectable key type:** ECDSA P-384 by default – following Let's Encrypt's December 2026 recommendation – or ECDSA P-256 and RSA 3072/4096. Existing certificates can be switched via the ⋯ menu; the new type applies at the next renewal, or immediately on request.
 - **View and export certificates:**
   - Detail view with domains, validity, issuer, key type, fingerprints and the complete chain, including a check whether the chain is complete and the key matches.
   - Export as `fullchain.pem`, `cert.pem`, `chain.pem`, `privkey.pem`, as a bundle (key + chain, e.g. for HAProxy) or as **PFX/PKCS#12** with a password. PFX is available in modern (AES-256) or legacy Windows (3DES) flavour.
@@ -277,7 +278,7 @@ The "Custom nginx configuration" field allows arbitrary nginx directives. Every 
 | `PROXAVIUM_DNSSEC_INTERVAL` | `6` | Hours between two automatic DNSSEC checks |
 | `PROXAVIUM_DOH_CLOUDFLARE` / `_QUAD9` / `_GOOGLE` | official addresses | Alternative DoH URL for the respective resolver |
 | `PROXAVIUM_INSTANCE_NAME` | container hostname | Name of this installation in notifications |
-| `PROXAVIUM_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Trusted proxies for `X-Forwarded-For` (for the correct client IP in the audit log) |
+| `PROXAVIUM_FORWARDED_ALLOW_IPS` | `127.0.0.1` | Trusted proxies for `X-Forwarded-For` (for the correct client IP in the audit log). Only list proxies you control: anyone allowed here can spoof their client IP and with it the login throttle |
 
 ### Language and theme
 
@@ -404,6 +405,8 @@ Under *Settings → Export and import the configuration* the whole configuration
 
 - *Merge:* new entries are added, unchanged ones are skipped. For every conflict (same name, overlapping domains, same port …) you choose per entry whether to keep the local version or take the one from the file; the preview shows which fields differ. Everything that exists only locally stays.
 - *Replace:* the state from the file replaces the configuration; entries that exist only locally are removed. Users are never deleted, and existing ACME accounts are never overwritten.
+
+<p align="center"><img src="docs/screenshots/en/transfer.png" alt="Reviewing an import: merge or replace, list of changes and per-entry conflict decisions" width="900"></p>
 
 Settings and users are only applied if you tick the respective option. Imported values get the same strict validation as the forms, and shell commands (certbot renewal hooks) are removed from imported renewal configurations. Let's Encrypt certificates whose files are not in the file can be requested again right after the import. If nginx rejects the result, nothing is changed.
 
